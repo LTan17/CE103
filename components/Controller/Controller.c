@@ -93,246 +93,246 @@ void Controller_Update(float target_speed, float dt)
     motor_set_duty(duty);
 }
 
-int16_t Controller_AutoTune(int tune_pwm, float dt)
-{
-    static int tune_state = 0;
-    static int sample_count = 0;
-    static bool relay_state = true;
-    static float data[MAX_SAMPLES];
-    static float time_period = 0, peak = 0, bottom = 0;
-    static int start_up = 0;
-    static float target_speed = 0.0f;
-    float current = Controller_Cal_RPM(dt);
-
-    if (start_up++ < 100)
-    {
-        target_speed = current;
-        motor_set_duty(tune_pwm);
-        printf("target: %.2f\n", target_speed);
-        return 0;
-    }
-    if (tune_state == 0)
-    {
-        if (sample_count < MAX_SAMPLES)
-            data[sample_count++] = current;
-        else
-            tune_state = 1;
-
-        if (relay_state && current > (target_speed + HYSTERESIS))
-            relay_state = false;
-        else if (!relay_state && current < (target_speed - HYSTERESIS))
-            relay_state = true;
-        if (relay_state == true)
-        {
-            motor_set_duty(tune_pwm + (int16_t)RELAY_STEP);
-            printf("tang\n");
-            return 0;
-        }
-        else
-        {
-            motor_set_duty(tune_pwm - (int16_t)RELAY_STEP);
-            printf("giam\n");
-            return 0;
-        }
-    }
-
-    if (tune_state == 1)
-    {
-        motor_set_duty(tune_pwm);
-
-        float peak_array[MAX_SAMPLES / 2];
-        float peak_index[MAX_SAMPLES / 2];
-        float bottom_array[MAX_SAMPLES / 2];
-        float bottom_index[MAX_SAMPLES / 2];
-
-        int p_index = 0;
-        int b_index = 0;
-
-        for (int i = 1; i < MAX_SAMPLES - 1; i++)
-        {
-            printf("%.2f, ", data[i]);
-            if (data[i] > (data[i - 1] + HYSTERESIS) && data[i] > (data[i + 1] + HYSTERESIS))
-            {
-                peak_array[p_index] = data[i];
-                peak_index[p_index] = i;
-                p_index++;
-            }
-            if (data[i] < (data[i - 1] - HYSTERESIS) && data[i] < (data[i + 1] - HYSTERESIS))
-            {
-                bottom_array[b_index] = data[i];
-                bottom_index[b_index] = i;
-                b_index++;
-            }
-        }
-
-        if (p_index >= 3 && b_index >= 3)
-        {
-            printf("\nnum index: %d \n", p_index);
-            for (int i = 1; i < p_index; i++)
-            {
-                printf("%.5f, ", peak_index[i]);
-                peak += peak_array[i];
-            }
-            peak /= (p_index - 1);
-            time_period = ((peak_index[p_index - 1] - peak_index[1]) / (p_index - 2)) * dt;
-            for (int i = 1; i < b_index; i++)
-            {
-                bottom += bottom_array[i];
-            }
-            bottom /= (b_index - 1);
-            tune_state = 2;
-        }
-        else
-        {
-            ESP_LOGE(TAG, "Loi: Khong tim du dinh/day! P_idx: %d, B_idx: %d", p_index, b_index);
-            tune_state = -1;
-        }
-    }
-    if (tune_state == 2)
-    {
-        float A = (peak - bottom) / 2.0f;
-        float Ku = (4.0f * RELAY_STEP) / (3.14159f * A);
-        float Tu = time_period;
-        pid.Kp = 0.6 * Ku;
-        pid.Ki = 1.2 * Ku / Tu;
-        pid.Kd = 0.075 * Ku * Tu;
-        printf("peak: %.2f, bottom: %.2f, Ku: %.2f, Tu: %.2f\n", peak, bottom, Ku, Tu);
-        printf("Auto-tune complete! Kp: %.2f, Ki: %.2f, Kd: %.2f\n", pid.Kp, pid.Ki, pid.Kd);
-        tune_state = 3;
-    }
-    if (tune_state == 3)
-    {
-        ESP_LOGI(TAG, "Auto-tune complete! Kp: %.2f, Ki: %.2f, Kd: %.2f", pid.Kp, pid.Ki, pid.Kd);
-        return 1;
-    }
-    return -1;
-}
-
 // int16_t Controller_AutoTune(int tune_pwm, float dt)
 // {
 //     static int tune_state = 0;
 //     static int sample_count = 0;
+//     static bool relay_state = true;
 //     static float data[MAX_SAMPLES];
-//     static float base_speed = 0.0f;
-//     static float max_speed = 0.0f;
-
+//     static float time_period = 0, peak = 0, bottom = 0;
+//     static int start_up = 0;
+//     static float target_speed = 0.0f;
 //     float current = Controller_Cal_RPM(dt);
 
-//     // TRẠNG THÁI 0: Ổn định và lấy tốc độ nền (Base Speed)
+//     if (start_up++ < 100)
+//     {
+//         target_speed = current;
+//         motor_set_duty(tune_pwm);
+//         printf("target: %.2f\n", target_speed);
+//         return 0;
+//     }
 //     if (tune_state == 0)
 //     {
-//         motor_set_duty(tune_pwm);
-//         if (sample_count < 100) // Lấy trung bình 100 mẫu cho chắc
+//         if (sample_count < MAX_SAMPLES)
+//             data[sample_count++] = current;
+//         else
+//             tune_state = 1;
+
+//         if (relay_state && current > (target_speed + HYSTERESIS))
+//             relay_state = false;
+//         else if (!relay_state && current < (target_speed - HYSTERESIS))
+//             relay_state = true;
+//         if (relay_state == true)
 //         {
-//             base_speed += current;
-//             sample_count++;
+//             motor_set_duty(tune_pwm + (int16_t)RELAY_STEP);
+//             printf("tang\n");
 //             return 0;
 //         }
 //         else
 //         {
-//             base_speed /= 100.0f;
-//             sample_count = 0;
-//             tune_state = 1;
-//             printf("Base speed: %.2f\n", base_speed);
+//             motor_set_duty(tune_pwm - (int16_t)RELAY_STEP);
+//             printf("giam\n");
 //             return 0;
 //         }
 //     }
 
-//     // TRẠNG THÁI 1: Bơm Step PWM và ghi nhận đặc tuyến (Step Response)
 //     if (tune_state == 1)
 //     {
-//         // Kích xung Step (Đạp ga)
-//         motor_set_duty(tune_pwm + (int16_t)RELAY_STEP);
+//         motor_set_duty(tune_pwm);
 
-//         if (sample_count < MAX_SAMPLES)
+//         float peak_array[MAX_SAMPLES / 2];
+//         float peak_index[MAX_SAMPLES / 2];
+//         float bottom_array[MAX_SAMPLES / 2];
+//         float bottom_index[MAX_SAMPLES / 2];
+
+//         int p_index = 0;
+//         int b_index = 0;
+
+//         for (int i = 1; i < MAX_SAMPLES - 1; i++)
 //         {
-//             data[sample_count++] = current;
-//             return 0;
-//         }
-//         else
-//         {
-//             tune_state = 2;           // Thu thập đủ data, sang bước tính toán
-//             motor_set_duty(tune_pwm); // Trả PWM về mức an toàn
-//         }
-//     }
-
-//     // TRẠNG THÁI 2: Tính toán FOPDT và IMC Tuning
-//     if (tune_state == 2)
-//     {
-//         // 1. Tìm Max Speed (Lấy trung bình 20 mẫu cuối để lọc nhiễu)
-//         max_speed = 0;
-//         int avg_samples = 20;
-//         for (int i = MAX_SAMPLES - avg_samples; i < MAX_SAMPLES; i++)
-//         {
-//             max_speed += data[i];
-//         }
-//         max_speed /= avg_samples;
-
-//         float delta_V = max_speed - base_speed;
-//         float K = delta_V / RELAY_STEP; // Độ lợi tĩnh
-
-//         if (K <= 0.01f) // Báo lỗi nếu động cơ không nhúc nhích
-//         {
-//             ESP_LOGE(TAG, "Loi: Motor khong tang toc. K = %.4f", K);
-//             tune_state = -1;
-//             return -1;
-//         }
-
-//         // 2. Tìm thời gian trễ (L) và hằng số thời gian (T)
-//         float target_63 = base_speed + 0.632f * delta_V;
-
-//         // Ngưỡng nhiễu (Tránh việc nhận diện sai thời điểm bắt đầu tăng tốc)
-//         float noise_margin = base_speed + 0.05f * delta_V;
-//         if (noise_margin < base_speed + HYSTERESIS)
-//             noise_margin = base_speed + HYSTERESIS;
-
-//         int index_L = -1;
-//         int index_T = -1;
-
-//         for (int i = 0; i < MAX_SAMPLES; i++)
-//         {
-//             if (index_L == -1 && data[i] > noise_margin)
-//                 index_L = i; // Đã tìm thấy điểm bắt đầu vọt lên
-
-//             if (index_T == -1 && data[i] >= target_63)
+//             printf("%.2f, ", data[i]);
+//             if (data[i] > (data[i - 1] + HYSTERESIS) && data[i] > (data[i + 1] + HYSTERESIS))
 //             {
-//                 index_T = i; // Đã tìm thấy điểm đạt 63.2%
-//                 break;
+//                 peak_array[p_index] = data[i];
+//                 peak_index[p_index] = i;
+//                 p_index++;
+//             }
+//             if (data[i] < (data[i - 1] - HYSTERESIS) && data[i] < (data[i + 1] - HYSTERESIS))
+//             {
+//                 bottom_array[b_index] = data[i];
+//                 bottom_index[b_index] = i;
+//                 b_index++;
 //             }
 //         }
 
-//         if (index_L == -1 || index_T == -1 || index_T <= index_L)
+//         if (p_index >= 3 && b_index >= 3)
 //         {
-//             ESP_LOGE(TAG, "Loi: Tuyen tinh kem! Khong tim duoc L hoac T. idx_L:%d, idx_T:%d", index_L, index_T);
-//             tune_state = -1;
-//             return -1;
+//             printf("\nnum index: %d \n", p_index);
+//             for (int i = 1; i < p_index; i++)
+//             {
+//                 printf("%.5f, ", peak_index[i]);
+//                 peak += peak_array[i];
+//             }
+//             peak /= (p_index - 1);
+//             time_period = ((peak_index[p_index - 1] - peak_index[1]) / (p_index - 2)) * dt;
+//             for (int i = 1; i < b_index; i++)
+//             {
+//                 bottom += bottom_array[i];
+//             }
+//             bottom /= (b_index - 1);
+//             tune_state = 2;
 //         }
-
-//         float L = index_L * dt;             // Thời gian trễ
-//         float T = (index_T - index_L) * dt; // Hằng số thời gian
-
-//         // 3. Công thức IMC (Lambda Tuning)
-//         float lambda = T; // Đặt lambda = T cho đáp ứng cân bằng, mượt mà
-
-//         pid.Kp = T / (K * (lambda + L));
-//         pid.Ki = pid.Kp / T;
-//         pid.Kd = 0.0f; // Bắt buộc bằng 0 cho motor speed
-
-//         printf("FOPDT Model: K=%.4f, L=%.4f, T=%.4f\n", K, L, T);
-//         printf("Auto-tune complete! Kp: %.4f, Ki: %.4f, Kd: %.4f\n", pid.Kp, pid.Ki, pid.Kd);
-
+//         else
+//         {
+//             ESP_LOGE(TAG, "Loi: Khong tim du dinh/day! P_idx: %d, B_idx: %d", p_index, b_index);
+//             tune_state = -1;
+//         }
+//     }
+//     if (tune_state == 2)
+//     {
+//         float A = (peak - bottom) / 2.0f;
+//         float Ku = (4.0f * RELAY_STEP) / (3.14159f * A);
+//         float Tu = time_period;
+//         pid.Kp = 0.6 * Ku;
+//         pid.Ki = 1.2 * Ku / Tu;
+//         pid.Kd = 0.075 * Ku * Tu;
+//         printf("peak: %.2f, bottom: %.2f, Ku: %.2f, Tu: %.2f\n", peak, bottom, Ku, Tu);
+//         printf("Auto-tune complete! Kp: %.2f, Ki: %.2f, Kd: %.2f\n", pid.Kp, pid.Ki, pid.Kd);
 //         tune_state = 3;
 //     }
-
-//     // TRẠNG THÁI 3: Hoàn thành
 //     if (tune_state == 3)
 //     {
-//         ESP_LOGI(TAG, "Auto-tune Done! Kp: %.4f, Ki: %.4f, Kd: %.4f", pid.Kp, pid.Ki, pid.Kd);
+//         ESP_LOGI(TAG, "Auto-tune complete! Kp: %.2f, Ki: %.2f, Kd: %.2f", pid.Kp, pid.Ki, pid.Kd);
 //         return 1;
 //     }
-
 //     return -1;
 // }
+
+int16_t Controller_AutoTune(int tune_pwm, float dt)
+{
+    static int tune_state = 0;
+    static int sample_count = 0;
+    static float data[MAX_SAMPLES];
+    static float base_speed = 0.0f;
+    static float max_speed = 0.0f;
+
+    float current = Controller_Cal_RPM(dt);
+
+    // TRẠNG THÁI 0: Ổn định và lấy tốc độ nền (Base Speed)
+    if (tune_state == 0)
+    {
+        motor_set_duty(tune_pwm);
+        if (sample_count < 100) // Lấy trung bình 100 mẫu cho chắc
+        {
+            base_speed += current;
+            sample_count++;
+            return 0;
+        }
+        else
+        {
+            base_speed /= 100.0f;
+            sample_count = 0;
+            tune_state = 1;
+            printf("Base speed: %.2f\n", base_speed);
+            return 0;
+        }
+    }
+
+    // TRẠNG THÁI 1: Bơm Step PWM và ghi nhận đặc tuyến (Step Response)
+    if (tune_state == 1)
+    {
+        // Kích xung Step (Đạp ga)
+        motor_set_duty(tune_pwm + (int16_t)RELAY_STEP);
+
+        if (sample_count < MAX_SAMPLES)
+        {
+            data[sample_count++] = current;
+            return 0;
+        }
+        else
+        {
+            tune_state = 2;           // Thu thập đủ data, sang bước tính toán
+            motor_set_duty(tune_pwm); // Trả PWM về mức an toàn
+        }
+    }
+
+    // TRẠNG THÁI 2: Tính toán FOPDT và IMC Tuning
+    if (tune_state == 2)
+    {
+        // 1. Tìm Max Speed (Lấy trung bình 20 mẫu cuối để lọc nhiễu)
+        max_speed = 0;
+        int avg_samples = 20;
+        for (int i = MAX_SAMPLES - avg_samples; i < MAX_SAMPLES; i++)
+        {
+            max_speed += data[i];
+        }
+        max_speed /= avg_samples;
+
+        float delta_V = max_speed - base_speed;
+        float K = delta_V / RELAY_STEP; // Độ lợi tĩnh
+
+        if (K <= 0.01f) // Báo lỗi nếu động cơ không nhúc nhích
+        {
+            ESP_LOGE(TAG, "Loi: Motor khong tang toc. K = %.4f", K);
+            tune_state = -1;
+            return -1;
+        }
+
+        // 2. Tìm thời gian trễ (L) và hằng số thời gian (T)
+        float target_63 = base_speed + 0.632f * delta_V;
+
+        // Ngưỡng nhiễu (Tránh việc nhận diện sai thời điểm bắt đầu tăng tốc)
+        float noise_margin = base_speed + 0.05f * delta_V;
+        if (noise_margin < base_speed + HYSTERESIS)
+            noise_margin = base_speed + HYSTERESIS;
+
+        int index_L = -1;
+        int index_T = -1;
+
+        for (int i = 0; i < MAX_SAMPLES; i++)
+        {
+            if (index_L == -1 && data[i] > noise_margin)
+                index_L = i; // Đã tìm thấy điểm bắt đầu vọt lên
+
+            if (index_T == -1 && data[i] >= target_63)
+            {
+                index_T = i; // Đã tìm thấy điểm đạt 63.2%
+                break;
+            }
+        }
+
+        if (index_L == -1 || index_T == -1 || index_T <= index_L)
+        {
+            ESP_LOGE(TAG, "Loi: Tuyen tinh kem! Khong tim duoc L hoac T. idx_L:%d, idx_T:%d", index_L, index_T);
+            tune_state = -1;
+            return -1;
+        }
+
+        float L = index_L * dt;             // Thời gian trễ
+        float T = (index_T - index_L) * dt; // Hằng số thời gian
+
+        // 3. Công thức IMC (Lambda Tuning)
+        float lambda = T; // Đặt lambda = T cho đáp ứng cân bằng, mượt mà
+
+        pid.Kp = T / (K * (lambda + L));
+        pid.Ki = pid.Kp / T;
+        pid.Kd = 0.0f; // Bắt buộc bằng 0 cho motor speed
+
+        printf("FOPDT Model: K=%.4f, L=%.4f, T=%.4f\n", K, L, T);
+        printf("Auto-tune complete! Kp: %.4f, Ki: %.4f, Kd: %.4f\n", pid.Kp, pid.Ki, pid.Kd);
+
+        tune_state = 3;
+    }
+
+    // TRẠNG THÁI 3: Hoàn thành
+    if (tune_state == 3)
+    {
+        ESP_LOGI(TAG, "Auto-tune Done! Kp: %.4f, Ki: %.4f, Kd: %.4f", pid.Kp, pid.Ki, pid.Kd);
+        return 1;
+    }
+
+    return -1;
+}
 
 void Controller_GetSpeed(float *current_speed)
 {
