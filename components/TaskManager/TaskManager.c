@@ -9,9 +9,11 @@
 #include "esp_err.h"
 #include "Encoder.h"
 #include "TFT.h"
-#include "button.h"
+#include "Graph.h"
+#include "Button.h"
 #include "driver/uart.h"
 #include "string.h"
+
 #define CONTROL_TIMER_ALARM_VALUE 50000
 #define UART_PORT UART_NUM_0
 #define UART_BAUD_RATE 115200
@@ -39,6 +41,10 @@ Control_mode mode = SPEED;
 
 bool uart_mode = false;
 bool autotune_mode = false;
+
+// Biến trạng thái giao diện: 0 = Đồng hồ tốc độ | 1 = Đồ thị
+int ui_mode = 0;
+static bool combo_trigger = false; // Cờ theo dõi việc nhấn giữ 2 nút
 
 void IRAM_ATTR isr_handler(void *arg)
 {
@@ -71,7 +77,7 @@ static void uart_process_command(const char *cmd)
 
     if (strncmp(cmd, "GET", 3) == 0)
     {
-        float cs, kp = temp_pid.Kp, ki = temp_pid.Ki, kd = temp_pid.Kd;
+        float cs;
         Controller_GetSpeed(&cs);
         snprintf(response, sizeof(response),
                  "SPD:%.1f|KP:%.3f|KI:%.3f|KD:%.3f\n",
@@ -104,10 +110,7 @@ static void uart_process_command(const char *cmd)
 
     case 'P':
         if (value < 0)
-        {
-            uart_write_bytes(UART_PORT, "ERR:RANGE\n", 10);
             return;
-        }
         pid.Kp = value;
         temp_pid.Kp = value;
         snprintf(response, sizeof(response), "OK:KP=%.3f\n", pid.Kp);
@@ -115,10 +118,7 @@ static void uart_process_command(const char *cmd)
 
     case 'I':
         if (value < 0)
-        {
-            uart_write_bytes(UART_PORT, "ERR:RANGE\n", 10);
             return;
-        }
         pid.Ki = value;
         temp_pid.Ki = value;
         snprintf(response, sizeof(response), "OK:KI=%.3f\n", pid.Ki);
@@ -126,10 +126,7 @@ static void uart_process_command(const char *cmd)
 
     case 'D':
         if (value < 0)
-        {
-            uart_write_bytes(UART_PORT, "ERR:RANGE\n", 10);
             return;
-        }
         pid.Kd = value;
         temp_pid.Kd = value;
         snprintf(response, sizeof(response), "OK:KD=%.3f\n", pid.Kd);
@@ -145,7 +142,6 @@ static void uart_process_command(const char *cmd)
 
 void uart_task(void *pvParameters)
 {
-
     uart_init();
     uart_write_bytes(UART_PORT, "UART_READY\n", 11);
 
@@ -213,9 +209,7 @@ static void control_timer_init(void)
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(gptimer_set_alarm_action(gptimer, &alarm_config));
 
-    gptimer_event_callbacks_t cbs = {
-        .on_alarm = control_timer_callback,
-    };
+    gptimer_event_callbacks_t cbs = {.on_alarm = control_timer_callback};
     ESP_ERROR_CHECK_WITHOUT_ABORT(gptimer_register_event_callbacks(gptimer, &cbs, NULL));
     ESP_ERROR_CHECK_WITHOUT_ABORT(gptimer_enable(gptimer));
     ESP_ERROR_CHECK_WITHOUT_ABORT(gptimer_start(gptimer));
@@ -278,6 +272,7 @@ void button_task(void *arg)
     gpio_isr_handler_add(BTN1, isr_handler, NULL);
     gpio_isr_handler_add(BTN2, isr_handler, NULL);
     gpio_isr_handler_add(BTN3, isr_handler, NULL);
+
     while (1)
     {
         xSemaphoreTake(btn_semaphore, pdMS_TO_TICKS(50));
@@ -288,16 +283,42 @@ void button_task(void *arg)
         BtnEvent e2 = process_button(&btn2, gpio_get_level(BTN2), now);
         BtnEvent e3 = process_button(&btn3, gpio_get_level(BTN3), now);
 
+        // Đọc mức vật lý của nút để check tổ hợp
+        bool is_btn1_pressed = (gpio_get_level(BTN1) == 0);
+        bool is_btn2_pressed = (gpio_get_level(BTN2) == 0);
+
+        // XỬ LÝ NHẤN GIỮ COMBO (BTN1 + BTN2)
+        if (is_btn1_pressed && is_btn2_pressed)
+        {
+            // Nếu cả 2 đều đã đến trạng thái HOLD
+            if (btn1.state == HOLD && btn2.state == HOLD)
+            {
+                if (!combo_trigger)
+                {
+                    printf("COMBO HOLD: Chuyển UI\n");
+                    combo_trigger = true;
+                    ui_mode = (ui_mode == 0) ? 1 : 0; // Đổi giao diện
+
+                    // Khóa không cho các chức năng HOLD lẻ kích hoạt
+                    btn1_trigger = true;
+                    btn2_trigger = true;
+                }
+            }
+        }
+        else
+        {
+            combo_trigger = false;
+        }
+
+        // XỬ LÝ NHẤN NHẢ (SINGLE CLICK)
         if (e1 == BTN_SINGLE)
         {
-            // printf("BTN1: SINGLE\n");
             if (mode == SPEED)
             {
                 xSemaphoreTake(param_mutex, portMAX_DELAY);
                 temp_speed += STEP_SPEED;
                 xSemaphoreGive(param_mutex);
             }
-
             else if (mode == KP)
             {
                 xSemaphoreTake(param_mutex, portMAX_DELAY);
@@ -321,7 +342,6 @@ void button_task(void *arg)
 
         if (e2 == BTN_SINGLE)
         {
-            // printf("BTN2: SINGLE\n");
             if (mode == SPEED)
             {
                 xSemaphoreTake(param_mutex, portMAX_DELAY);
@@ -348,23 +368,27 @@ void button_task(void *arg)
             }
             limit_temp_values();
         }
+
         if (e3 == BTN_SINGLE)
         {
-            printf("BTN3: SINGLE\n");
             mode = (mode + 1) % MODE_COUNT;
         }
-        if (e1 == BTN_HOLD && !btn1_trigger)
+
+        // XỬ LÝ NHẤN GIỮ TỪNG NÚT (Nếu KHÔNG giữ combo)
+        // Chỉ kích hoạt UART nếu BTN2 không bị ấn cùng lúc
+        if (e1 == BTN_HOLD && !btn1_trigger && !is_btn2_pressed)
         {
-            printf("BTN1: HOLD\n");
+            printf("BTN1: HOLD -> UART Mode\n");
             btn1_trigger = true;
             uart_mode = !uart_mode;
         }
         if (e1 == BTN_NONE)
             btn1_trigger = false;
 
-        if (e2 == BTN_HOLD && !btn2_trigger)
+        // Chỉ kích hoạt Autotune nếu BTN1 không bị ấn cùng lúc
+        if (e2 == BTN_HOLD && !btn2_trigger && !is_btn1_pressed)
         {
-            printf("BTN2: HOLD\n");
+            printf("BTN2: HOLD -> Autotune Mode\n");
             btn2_trigger = true;
             autotune_mode = !autotune_mode;
         }
@@ -373,15 +397,13 @@ void button_task(void *arg)
 
         if (e3 == BTN_HOLD && !btn3_trigger)
         {
-            printf("BTN3: HOLD\n");
+            printf("BTN3: HOLD -> Set PID\n");
             btn3_trigger = true;
             setpoint = temp_speed;
             Controller_SetPIDParams(&temp_pid);
         }
         if (e3 == BTN_NONE)
-        {
             btn3_trigger = false;
-        }
     }
 }
 
@@ -394,11 +416,37 @@ void TFT_task(void *pvParameters)
     gpio_reset_pin(GPIO_NUM_19);
     gpio_set_direction(GPIO_NUM_19, GPIO_MODE_OUTPUT);
     gpio_set_level(GPIO_NUM_19, 1);
+
     float local_current_speed, local_setpoint, local_kP, local_kI, local_kD;
-    TFT_FillScreen(TFT_WHITE);
-    vTaskDelay(pdMS_TO_TICKS(2000));
+
+    int current_ui_mode = ui_mode;
+    if (current_ui_mode == 1)
+    {
+        Graph_Init();
+    }
+    else
+    {
+        TFT_FillScreen(TFT_BLACK);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(500));
+
     while (1)
     {
+        // Khi nhấn giữ Combo để lật giao diện
+        if (current_ui_mode != ui_mode)
+        {
+            current_ui_mode = ui_mode;
+            if (current_ui_mode == 1)
+            {
+                Graph_Init(); // Làm sạch và vẽ khung Đồ thị
+            }
+            else
+            {
+                TFT_ResetUI(); // Báo cho hệ thống vẽ lại khung Đồng hồ
+            }
+        }
+
         Controller_GetSpeed(&local_current_speed);
         xSemaphoreTake(param_mutex, portMAX_DELAY);
         local_kP = temp_pid.Kp;
@@ -408,8 +456,18 @@ void TFT_task(void *pvParameters)
         xSemaphoreGive(param_mutex);
         // printf("Display mode: %d - Speed: %.1f, Setpoint: %.1f, Kp: %.3f, Ki: %.3f, Kd: %.3f\n",
         //        mode, local_current_speed, local_setpoint, local_kP, local_kI, local_kD);
-        update_display(local_current_speed, local_setpoint, local_kP, local_kI, local_kD);
-        vTaskDelay(pdMS_TO_TICKS(100));
+
+        // Hiển thị đồ họa theo biến UI Mode
+        if (current_ui_mode == 0)
+        {
+            update_display(local_current_speed, local_setpoint, local_kP, local_kI, local_kD);
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        else
+        {
+            Graph_Update(local_current_speed, local_setpoint);
+            vTaskDelay(pdMS_TO_TICKS(50)); // Vẽ đồ thị cần quét nhanh hơn
+        }
     }
 }
 
@@ -417,37 +475,9 @@ void CreateTasks(void)
 {
     btn_semaphore = xSemaphoreCreateBinary();
     param_mutex = xSemaphoreCreateMutex();
-    xTaskCreatePinnedToCore(
-        button_task,
-        "button_task",
-        4096,
-        NULL,
-        10,
-        NULL,
-        1);
-    xTaskCreatePinnedToCore(
-        Controller_Task,        /* Task function. */
-        "ControllerTask",       /* name of task. */
-        4096,                   /* Stack size of task */
-        NULL,                   /* parameter of the task */
-        1,                      /* priority of the task */
-        &Controller_TaskHandle, /* Task handle to keep track of created task */
-        0);                     /* pin task to core 0 */
+    xTaskCreate(button_task, "button_task", 4096, NULL, 10, NULL);
 
-    xTaskCreatePinnedToCore(
-        TFT_task,        /* Task function. */
-        "TFTTask",       /* name of task. */
-        4096,            /* Stack size of task */
-        NULL,            /* parameter of the task */
-        1,               /* priority of the task */
-        &TFT_TaskHandle, /* Task handle to keep track of created task */
-        1);              /* pin task to core 0 */
-    xTaskCreatePinnedToCore(
-        uart_task,
-        "uart_task",
-        4096,
-        NULL,
-        5,
-        NULL,
-        1);
+    vTaskDelay(pdMS_TO_TICKS(2000));
+    xTaskCreatePinnedToCore(Controller_Task, "ControllerTask", 4096, NULL, 1, &Controller_TaskHandle, 0);
+    xTaskCreatePinnedToCore(TFT_task, "TFTTask", 4096, NULL, 1, &TFT_TaskHandle, 1);
 }
