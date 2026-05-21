@@ -1,0 +1,26 @@
+\babel@toc {vietnamese}{}\relax 
+\contentsline {chapter}{\numberline {1}Giới thiệu Tổng quan và Chi tiết Linh kiện Phần cứng}{2}{chapter.1}%
+\contentsline {section}{\numberline {1.1}Vi điều khiển ESP32}{2}{section.1.1}%
+\contentsline {section}{\numberline {1.2}Đối tượng điều khiển: Động cơ DC JGB37-520 kèm Encoder}{3}{section.1.2}%
+\contentsline {section}{\numberline {1.3}Mạch cầu H công suất L298N}{4}{section.1.3}%
+\contentsline {section}{\numberline {1.4}Mạch nguồn hạ áp xung Buck MP2307DN}{4}{section.1.4}%
+\contentsline {section}{\numberline {1.5}Khối hiển thị trực quan: Màn hình màu TFT 2.8" ILI9341}{5}{section.1.5}%
+\contentsline {section}{\numberline {1.6}Mạch lọc nhiễu nguồn và Các nút bấm tương tác}{5}{section.1.6}%
+\contentsline {chapter}{\numberline {2}Thiết kế Phần cứng}{7}{chapter.2}%
+\contentsline {section}{\numberline {2.1}Sơ đồ khối cấu trúc hệ thống}{7}{section.2.1}%
+\contentsline {section}{\numberline {2.2}Chi tiết định tuyến chân mạch điện}{7}{section.2.2}%
+\contentsline {subsection}{\numberline {2.2.1}Phân tích sơ đồ nguồn lực mạch}{9}{subsection.2.2.1}%
+\contentsline {chapter}{\numberline {3}Thuật toán Điều khiển và Cơ chế Auto-tune PID}{10}{chapter.3}%
+\contentsline {section}{\numberline {3.1}Bộ điều khiển PID vòng kín vận tốc động cơ}{10}{section.3.1}%
+\contentsline {section}{\numberline {3.2}Mô hình hóa đối tượng điều khiển dạng FOPDT}{11}{section.3.2}%
+\contentsline {section}{\numberline {3.3}Thiết kế máy trạng thái tuần tự cho thuật toán Auto-tuning}{11}{section.3.3}%
+\contentsline {subsection}{\numberline {3.3.1}Trạng thái 0: Đo đạc xác định vận tốc làm việc nền (Base Speed)}{12}{subsection.3.3.1}%
+\contentsline {subsection}{\numberline {3.3.2}Trạng thái 1: Bơm kích xung hàm nấc (Step response data collection)}{12}{subsection.3.3.2}%
+\contentsline {subsection}{\numberline {3.3.3}Trạng thái 2: Phân tích tham số đồ thị FOPDT và Tính toán luật IMC}{12}{subsection.3.3.3}%
+\contentsline {subsection}{\numberline {3.3.4}Trạng thái 3: Đồng bộ hóa tham số và Hoàn tất tiến trình}{13}{subsection.3.3.4}%
+\contentsline {section}{\numberline {3.4}Giao diện tương tác với người dùng}{13}{section.3.4}%
+\contentsline {subsection}{\numberline {3.4.1}Cơ chế thiết lập tốc độ đặt từ nút bấm}{13}{subsection.3.4.1}%
+\contentsline {subsection}{\numberline {3.4.2}Cơ chế truyền nhận lệnh thiết lập tốc độ đặt thông qua giao tiếp UART}{13}{subsection.3.4.2}%
+\contentsline {subsection}{\numberline {3.4.3}Cơ chế hiển thị thông số qua màn hình TFT}{13}{subsection.3.4.3}%
+\contentsline {chapter}{\numberline {4}Kết luận và Hướng phát triển Đề tài}{14}{chapter.4}%
+\contentsline {section}{\numberline {4.1}Kết quả đạt được của đồ án}{14}{section.4.1}%

@@ -1,0 +1,340 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel} % Overleaf và các trình biên dịch hiện đại hỗ trợ trực tiếp
+\usepackage{amsmath}
+\usepackage{amsfonts}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\graphicspath{{Image/}}
+
+\geometry{margin=25mm}
+
+\definecolor{blue}{rgb}{0.1, 0.2, 0.6}
+\definecolor{navy}{rgb}{0.0, 0.0, 0.5}
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstset{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\small,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2
+}
+
+% Định dạng tiêu đề chương và mục
+\titleformat{\chapter}[block]{\bfseries\Large\color{blue}}{\thechapter.}{0.5em}{}
+\titleformat{\section}{\bfseries\large\color{navy}}{\thesection}{0.5em}{}
+\titleformat{\subsection}{\bfseries\normalsize}{\thesubsection}{0.5em}{}
+
+\begin{document}
+
+\begin{titlepage}
+    \begin{center}
+        \Large \textbf{TRƯỜNG ĐẠI HỌC CÔNG NGHỆ THÔNG TIN - ĐẠI HỌC QUỐC GIA TP HỒ CHÍ MINH} \\
+        \large \textbf{KHOA KĨ THUẬT MÁY TÍNH} \\
+        \vspace{0.5cm}
+
+        \vspace{1cm}
+        
+        \Large \textbf{BÁO CÁO ĐỒ ÁN MÔN HỌC} \\
+        \Huge \textbf{VI XỬ LÝ - VI ĐIỀU KHIỂN} \\
+        \vspace{1.5cm}
+        
+        \large \textbf{ĐỀ TÀI DỰ ÁN:} \\
+        \vspace{0.3cm}
+        \Large \textbf{HỆ THỐNG ĐIỀU KHIỂN TỐC ĐỘ ĐỘNG CƠ BẰNG THUẬT TOÁN PID} \\
+        \vspace{3.5cm}
+        
+        \begin{flushright}
+            \begin{tabular}{ll}
+                \textbf{Sinh viên thực hiện:} & [Họ và tên Sinh viên] \\
+                \textbf{Mã số sinh viên:}     & [MSSV của bạn] \\
+                \textbf{Lớp học phần:}        & [Tên Lớp môn học] \\
+                \textbf{Giảng viên hướng dẫn:}& [Họ và tên GVHD] \\
+            \end{tabular}
+        \end{flushright}
+        
+        \vfill
+        \large THÀNH PHỐ HỒ CHÍ MINH, THÁNG 05 NĂM 2026
+    \end{center}
+\end{titlepage}  
+
+% ======================================================================
+% MỤC LỤC TỰ ĐỘNG
+% ======================================================================
+\tableofcontents
+\newpage
+
+% ======================================================================
+% CHƯƠNG 1: GIỚI THIỆU TỔNG QUAN VÀ CHI TIẾT LINH KIỆN PHẦN CỨNG
+% ======================================================================
+\chapter{Giới thiệu Tổng quan và Chi tiết Linh kiện Phần cứng}
+Hệ thống điều khiển tốc độ động cơ DC vòng kín là một trong những bài toán cốt lõi trong bộ môn Vi xử lý - Vi điều khiển. Nhằm tối ưu hiệu năng vận hành và đáp ứng thời gian thực nghiêm ngặt, đồ án này sử dụng vi điều khiển ESP32 chạy trên nền tảng framework ESP-IDF, kết hợp thuật toán PID để có thể điều khiển tộc độ động cơ xấp xỉ với tốc độ mong muốn và mở rộng thêm chức năng auto-tuning để tìm ra hệ số cho hệ. Dưới đây giới thiệu chi tiết các linh kiện phần cứng chính của hệ thống.
+
+\section{Vi điều khiển ESP32}
+ESP32 mạnh mẽ của hãng Espressif Systems tích hợp lõi kép Xtensa 32-bit LX6. Việc lập trình hệ thống thông qua bộ công cụ ESP-IDF (Espressif IoT Development Framework) kết hợp với hệ điều hành thời gian thực FreeRTOS cho phép quản lý chương trình sâu hơn. Dưới đây là các thông số cơ bản của ESP32 DevKit v1:
+\begin{itemize}
+    \item Chip chính: ESP32-WROOM-32 (dual-core, 32-bit, đến 240 MHz)
+    \item Số lượng chân: 30 pin
+    \item Điện áp hoạt động: 5V
+    \item Mức logic GPIO: 3.3V
+    \item RAM: 520KB
+    \item Flash: 4MB
+\end{itemize}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\textwidth]{Image/esp32-wroom-32.jpeg}
+    \caption{Module vi điều khiển ESP32.}
+    \label{fig:esp32_hardware}
+\end{figure}
+
+\section{Đối tượng điều khiển: Động cơ DC JGB37-520 kèm Encoder}
+Động cơ JGB37-520 là loại động cơ một chiều có chổi than hoạt động ở điện áp định mức 12V DC, tốc độ không tải sau hộp số giảm tốc đạt 333 vòng/phút (rpm).
+\begin{itemize}
+    \item \textbf{Tỷ số truyền hộp số:} 1:30 (Trục động cơ quay 30 vòng thì trục ra cơ cấu quay 1 vòng).
+    \item \textbf{Cơ cấu hồi tiếp (Encoder):} Sử dụng cảm biến Hall kép pha A và B tạo góc lệch pha $90^\circ$, độ phân giải gốc đạt 11 xung/vòng (PPR).
+    \item \textbf{Độ phân giải tổng thể ở trục chính sau giảm tốc:}
+    \begin{equation}
+        N_{\text{vòng}} = 11 \text{ (xung)} \times 30 = 330 \text{ (xung/vòng)}
+    \end{equation}
+    Khi lập trình cấu hình chế độ đếm ngắt cả 2 cạnh của cả 2 pha (Chế độ Đếm x4), số lượng xung nhận về trên một vòng quay trục chính lên tới $330 \times 4 = 1320$ xung, đảm bảo độ mịn tối đa khi tính toán vận tốc PID.
+\end{itemize}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\textwidth]{Image/JGB37-333.jpg}
+    \caption{Động cơ DC giảm tốc JGB37-520 tích hợp Encoder Hall.}
+    \label{fig:jgb37_motor_hardware}
+\end{figure}
+
+\section{Mạch cầu H công suất L298N}
+Để điều khiển trực tiếp tốc độ động cơ thông qua tín hiệu băm xung PWM, hệ thống tích hợp mạch cầu H công suất L298N. Module này chịu được điện áp động cơ lên đến 46V và dòng điện đỉnh tải liên tục đạt 2A, đáp ứng tốt dòng khởi động lớn của dòng động cơ JGB37-520.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\textwidth]{Image/L298N.jpg}
+    \caption{Module mạch cầu H điều khiển công suất L298N.}
+    \label{fig:l298n_hardware}
+\end{figure}
+
+\section{Mạch nguồn hạ áp xung Buck MP2307DN}
+Do nguồn động lực chính của hệ thống chạy ở mức điện áp 12V DC (cấp qua Terminal đầu vào 2 chân), ta cần một mạch nguồn hạ áp chất lượng cao để nuôi khối xử lý logic nhạy cảm. Hệ thống sử dụng mạch hạ áp xung MP2307DN để đưa điện áp từ 12V về 5V ổn định cấp trực tiếp vào chân VIN của ESP32. Tần số đóng cắt cao giúp module MP2307DN đạt hiệu suất năng lượng lên tới 95\%.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\textwidth]{Image/MP2307.jpg}
+    \caption{Mạch hạ áp nguồn xung Buck MP2307DN.}
+    \label{fig:mp2307dn_hardware}
+\end{figure}
+
+\section{Khối hiển thị trực quan: Màn hình màu TFT 2.8" ILI9341}
+Màn hình màu TFT kích thước 2.8 inch ứng dụng IC điều khiển ILI9341 được kết nối qua giao tiếp ngoại vi SPI tốc độ cao. Khối này chịu trách nhiệm hiển thị các thông tin: Tốc độ đặt hiện tại (SetPoint), Tốc độ thực tế đo từ Encoder (RPM), Trạng thái tiến trình Auto-tune, và các hệ số bộ điều khiển PID ($K_p, K_i, K_d$) sau khi dò thành công.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\textwidth]{Image/TFT 2.8.jpg}
+    \caption{Màn hình hiển thị đồ họa màu TFT 2.8 inch chuẩn giao tiếp SPI.}
+    \label{fig:tft_hardware}
+\end{figure}
+
+\section{Mạch lọc nhiễu nguồn và Các nút bấm tương tác}
+Nhằm triệt tiêu hoàn toàn hiện tượng sụt áp và các sóng hài nhiễu điện áp tần số cao sinh ra do chổi than động cơ DC đóng cắt liên tục làm ảnh hưởng đến khối vi xử lý, hệ thống tích hợp bộ lọc nguồn gồm tụ hóa lớn $100\mu\text{F}$ (lọc nhiễu tần số thấp, bù áp nhanh) mắc song song với tụ gốm $100\text{nF}$ (lọc nhiễu cao tần). Ba nút bấm tactile \texttt{SW1}, \texttt{SW2}, \texttt{SW3} đi kèm với các điện trở kéo lên (Pull-up) $4.7\text{ k}\Omega$ đóng vai trò làm giao diện điều khiển cấu hình ngoại vi tại chỗ.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\textwidth]{Image/Tu Nguon ESP32.jpg}
+    \caption{Sơ đồ tụ điện chống nhiễu cho nguồn ESP32}
+    \label{fig:tu_nguon}
+\end{figure}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\textwidth]{Image/Button.jpg}
+    \caption{Sơ đồ trở kéo và tụ chống dội cho nút nhấn}
+    \label{fig:button}
+\end{figure}
+\newpage
+
+% ======================================================================
+% CHƯƠNG 2: THIẾT KẾ PHẦN CỨNG VÀ ĐẶC TẢ KẾT NỐI HỆ THỐNG
+% ======================================================================
+\chapter{Thiết kế Phần cứng}
+
+\section{Sơ đồ khối cấu trúc hệ thống}
+Hệ thống bao gồm các khối chức năng tương tác chặt chẽ với nhau: Khối nguồn năng lượng (Terminal 12V, MP2307DN), Khối xử lý trung tâm (ESP32), Khối chấp hành (L298N, Động cơ DC), Khối phản hồi (Encoder Hall), Khối tương tác người dùng (Nút bấm, Màn hình TFT SPI).
+
+\begin{figure}[htbp]
+    \centering
+    % ==================================================================
+    % [SƠ ĐỒ KHỐI HỆ THỐNG]: CHỪA CHỖ ĐỂ BẠN TỰ IMPORT ẢNH DIAGRAM SƠ ĐỒ KHỐI
+    % ==================================================================
+    % \includegraphics[width=0.85\textwidth]{he_thong_block_diagram.png}
+    \caption{Sơ đồ khối toàn diện cơ chế điều khiển hồi tiếp hệ thống.}
+    \label{fig:system_block_diagram}
+\end{figure}
+
+\section{Chi tiết định tuyến chân mạch điện}
+Dựa trên tệp định tuyến sơ đồ nguyên lý mạch in thực tế \texttt{Sheet\_1\_2026-05-18.net} cấp kèm, toàn bộ cấu trúc kết nối phần cứng từ chân vi điều khiển ESP32 ra các linh kiện ngoại vi được ánh xạ chi tiết và chính xác trong Bảng \ref{tab:netlist_pinout_mapping}.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=1\textwidth]{Image/schematicCE103.jpg}
+    \caption{Schematic}
+    \label{fig:schematic}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Bảng đặc tả kết nối chân phần cứng chi tiết của hệ thống từ Netlist}
+\label{tab:netlist_pinout_mapping}
+\begin{tabular}{lll}
+\toprule
+\textbf{Chân ESP32} & \textbf{Tên label} & \textbf{Vai trò chức năng} \\ \midrule
+\texttt{VIN} & \texttt{+5V} & Nguồn 5V nuôi chip \\
+\texttt{3V3} & \texttt{+3.3V} & Nguồn logic nuôi TFT \\
+\texttt{GND} & \texttt{GND} & Tham chiếu Mass điện thế \\
+\texttt{D25} & \texttt{BUTTON1} & Nhập tốc độ đặt / Menu \\
+\texttt{D26} & \texttt{BUTTON2} & Nhập tốc độ đặt / Menu \\
+\texttt{D27} & \texttt{BUTTON3} & Kích hoạt Auto-tuning \\
+\texttt{D13} & \texttt{ENCODER\_PHASEA} & Đọc tín hiệu xung Kênh A \\
+\texttt{D14} & \texttt{ENCODER\_PHASEB} & Đọc tín hiệu xung Kênh B \\
+\texttt{D15} & \texttt{L298N\_IN1} & Điều khiển hướng quay 1 \\
+\texttt{D2} & \texttt{L298N\_IN2} & Điều khiển hướng quay 2 \\
+\texttt{D4} & \texttt{L298N\_ENA} & Xung PWM chỉnh tốc độ \\
+\texttt{RX2} & \texttt{TFT\_CS} & Chân chọn chip SPI (Chip Select) \\
+\texttt{TX2} & \texttt{TFT\_RESET} & Reset cứng màn hình ngoại vi \\
+\texttt{D5} & \texttt{TFT\_DC} & Lựa chọn thanh ghi Data/Cmd \\
+\texttt{D18} & \texttt{TFT\_CLK} & Xung giữ nhịp đồng bộ SCK SPI \\
+\texttt{D23} & \texttt{TFT\_MOSI} & Đường truyền dữ liệu Master Out \\
+\texttt{D19} & \texttt{TFT\_LED} & Kích tín hiệu đèn nền hiển thị \\ \bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{Phân tích sơ đồ nguồn lực mạch}
+Điện áp nguồn chính 12V cấp vào hệ thống qua Terminal \texttt{U6} (\texttt{TERMINAL2P/5.08}), nhánh nguồn này cấp thẳng vào chân nguồn động lực của L298N để nuôi motor quay. Đồng thời dòng điện rẽ qua chân đầu vào của IC \texttt{MP2307DN} để hạ áp xuống 5V. Đầu ra 5V đi qua switch gạt định tuyến nguồn \texttt{U3} nhằm bảo vệ hệ thống trước khi xả nạp năng lượng vào tụ lọc lớn \texttt{C4} ($100\mu\text{F}$) và cấp trực tiếp cho chân \texttt{VIN} của bộ vi xử lý trung tâm.
+
+\newpage
+
+% ======================================================================
+% CHƯƠNG 3: THUẬT TOÁN ĐIỀU KHIỂN VÀ CƠ CHẾ AUTO-TUNE PID TỰ ĐỘNG
+% ======================================================================
+\chapter{Thuật toán Điều khiển và Cơ chế Auto-tune PID}
+
+\section{Bộ điều khiển PID vòng kín vận tốc động cơ}
+Hệ thống áp dụng thuật toán điều khiển PID số (Digital PID Controller) vận hành theo chu kỳ trích mẫu cố định $dt$. Phương trình sai số vận tốc tại chu kỳ thứ $k$ là:
+\begin{equation}
+    e(k) = \omega_{\text{set}}(k) - \omega_{\text{thực}}(k)
+\end{equation}
+Tín hiệu điều khiển băm xung đầu ra PWM truyền sang driver L298N được tính theo biểu thức tích phân tổng:
+\begin{equation}
+    u(k) = K_p \cdot e(k) + K_i \cdot \sum_{i=0}^{k} e(i) \cdot dt + K_d \cdot \frac{e(k) - e(k-1)}{dt}
+\end{equation}
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\textwidth]{Image/PID.jpg}
+    \caption{Bộ điều khiển PID}
+    \label{fig:PID}
+\end{figure}
+
+\section{Mô hình hóa đối tượng điều khiển dạng FOPDT}
+Thuật toán tự động dò tham số trong đồ án này dựa trên giả định hệ thống động cơ DC đáp ứng theo mô hình quán tính bậc nhất có trễ FOPDT (First Order Plus Dead Time):
+\begin{equation}
+    G(s) = \frac{K}{T \cdot s + 1} e^{-L \cdot s}
+\end{equation}
+Trong đó: $K$ là hệ số lợi tĩnh của động cơ; $T$ là hằng số thời gian đáp ứng; $L$ là thời gian trễ thuần phát sinh từ quán tính cơ học và độ trễ đóng cắt phần cứng điện tử.
+
+\section{Thiết kế máy trạng thái tuần tự cho thuật toán Auto-tuning}
+Hệ thống tự động nhận dạng tham số dựa trên việc phân tích đồ thị đặc tuyến đáp ứng nấc (Step Response). Quá trình xử lý được phân mảnh thành 4 trạng thái logic vận hành tự động:
+
+\subsection{Trạng thái 0: Đo đạc xác định vận tốc làm việc nền (Base Speed)}
+Hệ thống phát một góc mở băm xung PWM cố định (\texttt{tune\_pwm}) làm điểm tựa ban đầu. Bộ vi điều khiển thực hiện lấy mẫu vận tốc động cơ liên tục trong 100 chu kỳ trích mẫu $dt$ đầu tiên để lọc bỏ nhiễu ngẫu nhiên, từ đó xác lập chính xác vận tốc nền tĩnh của hệ thống:
+\begin{equation}
+    v_{\text{base}} = \frac{1}{100} \sum_{m=1}^{100} v_{\text{current}}(m)
+\end{equation}
+Sau khi tính toán xong $v_{\text{base}}$, hệ thống tự động nhảy sang Trạng thái 1.
+
+\subsection{Trạng thái 1: Bơm kích xung hàm nấc (Step response data collection)}
+Hệ thống thực hiện bước nhảy nấc thang về tín hiệu điện áp điều khiển bằng cách nâng đột ngột biên độ PWM cấp cho động cơ thêm một lượng cố định:
+\begin{equation}
+    \text{PWM}_{\text{kích}} = \text{tune\_pwm} + \text{RELAY\_STEP}
+\end{equation}
+Ngay lập tức, vận tốc thực tế của motor bắt đầu tăng tốc vọt lên theo đường cong đặc tuyến quán tính. Toàn bộ mảng dữ liệu tốc độ trong pha quá độ này được ghi lại một cách chính xác vào mảng tĩnh \texttt{data[MAX\_SAMPLES]} phục vụ cho pha phân tích hình học đồ thị tiếp theo.
+
+\subsection{Trạng thái 2: Phân tích tham số đồ thị FOPDT và Tính toán luật IMC}
+Khi đã thu thập đầy đủ số lượng mẫu, động cơ được trả về mức băm xung an toàn, hệ thống thực hiện thuật toán xử lý dữ liệu số:
+\begin{enumerate}
+    \item \textbf{Tìm vận tốc cực đại xác lập mới ($v_{\max}$):} Để triệt tiêu nhiễu dao động răng cưa của cảm biến Hall, giá trị $v_{\max}$ được tính bằng trung bình cộng của 20 mẫu dữ liệu cuối cùng trong mảng đệm đáp ứng.
+    \item \textbf{Tính toán biến thiên vận tốc thực tế:} $\Delta V = v_{\max} - v_{\text{base}}$.
+    \item \textbf{Tính toán Độ lợi tĩnh $K$ của hệ thống:} 
+    \begin{equation}
+        K = \frac{\Delta V}{\text{RELAY\_STEP}}
+    \end{equation}
+    Nếu hệ số $K$ quá nhỏ ($K \le 0.01$), vi điều khiển phát cảnh báo lỗi hệ thống qua hàm \texttt{ESP\_LOGE} và dừng chương trình để bảo vệ thiết bị.
+    \item \textbf{Xác định Thời gian trễ thuần $L$ và Hằng số thời gian đáp ứng $T$:} 
+    Thuật toán duyệt từ đầu mảng đặc tuyến, tìm chỉ số mảng đầu tiên mà tại đó vận tốc động cơ vượt quá ngưỡng biên nhiễu (\texttt{noise\_margin} = $v_{\text{base}} + 5\% \cdot \Delta V$), thời điểm này tương ứng với thời gian trễ thuần $L = \text{index\_L} \times dt$. \\
+    Tiếp tục tìm điểm chỉ số thời gian mà tại đó vận tốc đạt tới giá trị biên độ $63.2\%$ của quá trình tăng trưởng quá độ:
+    \begin{equation}
+        v_{\text{target\_63}} = v_{\text{base}} + 0.632 \times \Delta V
+    \end{equation}
+    Thời điểm tìm được ký hiệu là $t_{63.2} = \text{index\_T} \times dt$. Dựa trên cơ sở lý thuyết hàm quán tính bậc nhất, hằng số thời gian cấu trúc hệ thống $T$ được trích xuất bằng biểu thức hiệu:
+    \begin{equation}
+        T = t_{63.2} - L = (\text{index\_T} - \text{index\_L}) \times dt
+    \end{equation}
+    \item \textbf{Chỉnh định bộ tham số PID theo Quy luật điều khiển mô hình nội IMC:}
+    Để hệ thống bám tốc độ mượt mà, triệt tiêu hiện tượng quá độ vọt lố có hại cho bánh răng cơ khí, hằng số hãm Lambda được chọn bằng chính hằng số thời gian hệ thống ($\lambda = T$). Áp dụng công thức IMC Tuning, ta thu được bộ tham số PID tối ưu tuyệt đối:
+    \begin{align}
+        K_p &= \frac{T}{K \cdot (\lambda + L)} = \frac{T}{K \cdot (T + L)} \\
+        K_i &= \frac{K_p}{T} \\
+        K_d &= 0.0
+    \end{align}
+    Giá trị $K_d$ bắt buộc cấu hình bằng 0. Trong bài toán điều khiển vận tốc, khâu vi phân không mang lại hiệu quả mà ngược lại sẽ khuếch đại sai số vi phân từ nhiễu đếm cạnh xung của Encoder, gây nóng động cơ và dao động góc băm dòng.
+\end{enumerate}
+
+\subsection{Trạng thái 3: Đồng bộ hóa tham số và Hoàn tất tiến trình}
+Sau khi tính toán thành công, bộ tham số $K_p, K_i, K_d$ mới được tự động cập nhật vào cấu trúc lõi điều khiển toàn cục, hệ thống chuyển sang chế độ chạy điều khiển tự động vòng kín ổn định định dạng.
+
+\section{Giao diện tương tác với người dùng}
+
+\subsection{Cơ chế thiết lập tốc độ đặt từ nút bấm}
+[Sinh viên tự thêm nội dung chi tiết về hàm đọc nút nhấn, xử lý chống rung chống nảy phím dội cho SW1, SW2 để tăng/giảm SetPoint tại mục này]
+
+\subsection{Cơ chế truyền nhận lệnh thiết lập tốc độ đặt thông qua giao tiếp UART}
+[Sinh viên tự thêm thông tin cấu hình driver UART trên ESP-IDF, cấu trúc gói tin gửi từ máy tính để cập nhật SetPoint từ xa tại mục này]
+
+\subsection{Cơ chế hiển thị thông số qua màn hình TFT}
+
+\newpage
+
+% ======================================================================
+% CHƯƠNG 4: KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN ĐỀ TÀI
+% ======================================================================
+\chapter{Kết luận và Hướng phát triển Đề tài}
+
+\section{Kết quả đạt được của đồ án}
+Thông qua quá trình nghiên cứu lý thuyết điều khiển tự động và lập trình ứng dụng trên nền tảng framework ESP-IDF, đồ án môn học Vi xử lý - Vi điều khiển đã hoàn thành các mục tiêu đề ra:
+\begin{itemize}
+    \item Xây dựng được một module điều khiển tốc độ động cơ dựa trên thuật toán PID
+    \item Xây dựng thành công máy trạng thái logic xử lý gọn gàng thuật toán nhận dạng FOPDT trực tiếp trên dòng chip nhúng.
+    \item Xây dựng chức năng tự động tìm và cập nhật bộ thông số PID, giúp động cơ bám tốc độ đặt mượt mà.
+\end{itemize}
+
+\end{document}

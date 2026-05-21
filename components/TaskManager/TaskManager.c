@@ -13,7 +13,6 @@
 #include "driver/uart.h"
 #include "string.h"
 #define CONTROL_TIMER_ALARM_VALUE 50000
-
 #define UART_PORT UART_NUM_0
 #define UART_BAUD_RATE 115200
 #define UART_RX_PIN UART_PIN_NO_CHANGE
@@ -72,12 +71,12 @@ static void uart_process_command(const char *cmd)
 
     if (strncmp(cmd, "GET", 3) == 0)
     {
-        float cs, ts, kp, ki, kd;
+        float cs, kp = temp_pid.Kp, ki = temp_pid.Ki, kd = temp_pid.Kd;
         Controller_GetSpeed(&cs);
-        // snprintf(response, sizeof(response),
-        //          "SPD:%.1f|KP:%.3f|KI:%.3f|KD:%.3f\n",
-        //          cs, kp, ki, kd);
-        // uart_write_bytes(UART_PORT, response, strlen(response));
+        snprintf(response, sizeof(response),
+                 "SPD:%.1f|KP:%.3f|KI:%.3f|KD:%.3f\n",
+                 cs, kp, ki, kd);
+        uart_write_bytes(UART_PORT, response, strlen(response));
         return;
     }
 
@@ -418,9 +417,14 @@ void CreateTasks(void)
 {
     btn_semaphore = xSemaphoreCreateBinary();
     param_mutex = xSemaphoreCreateMutex();
-    xTaskCreate(button_task, "button_task", 4096, NULL, 10, NULL);
-
-    vTaskDelay(pdMS_TO_TICKS(2000)); // Delay to ensure all peripherals are initialized
+    xTaskCreatePinnedToCore(
+        button_task,
+        "button_task",
+        4096,
+        NULL,
+        10,
+        NULL,
+        1);
     xTaskCreatePinnedToCore(
         Controller_Task,        /* Task function. */
         "ControllerTask",       /* name of task. */
@@ -438,5 +442,12 @@ void CreateTasks(void)
         1,               /* priority of the task */
         &TFT_TaskHandle, /* Task handle to keep track of created task */
         1);              /* pin task to core 0 */
-    // xTaskCreate(uart_task, "uart_task", 4096, NULL, 5, NULL);
+    xTaskCreatePinnedToCore(
+        uart_task,
+        "uart_task",
+        4096,
+        NULL,
+        5,
+        NULL,
+        1);
 }
