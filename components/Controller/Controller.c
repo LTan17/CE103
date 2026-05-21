@@ -9,7 +9,7 @@
 
 static const char *TAG = "Controller";
 
-pid_t pid = {.Kp = 5.0f, .Ki = 15.0f, .Kd = 1.0f, .prev_error = 0, .I = 0, .I_output_limit = 300.0};
+pid_t pid = {.Kp = 5.0f, .Ki = 15.0f, .Kd = 1.0f, .prev_error = 0, .I = 0, .I_output_limit = 700.0};
 
 float display_current_speed, display_target_speed = 0.0;
 
@@ -35,7 +35,6 @@ static int32_t pid_calculate(pid_t *pid, float setpoint, float measured_value, f
 
     float output = P_output + I_output + D_out_filter;
     pid->prev_error = error;
-    printf("P: %.2f, I: %.2f, D: %.2f, output: %ld ", P_output, I_output, D_out_filter, (int32_t)output);
     return (int32_t)output;
 }
 
@@ -83,14 +82,20 @@ static int16_t Controller_PID(float target_speed, float dt)
 
 void Controller_Update(float target_speed, float dt)
 {
-    uint16_t base_duty = target_speed / MOTOR_MAX_RPM * MOTOR_MAX_DUTY;
+    int16_t base_duty = target_speed / MOTOR_MAX_RPM * MOTOR_MAX_DUTY;
     int16_t duty = Controller_PID(target_speed, dt);
+    // printf("target_speed: %.2f, base_duty: %d, pid output: %d -- ", target_speed, base_duty, duty);
     duty = base_duty + duty;
     duty = duty > MOTOR_MAX_DUTY ? MOTOR_MAX_DUTY : duty;
-    duty = duty < 0 ? 0 : duty;
-    duty = duty * abs(target_speed) / target_speed;
-    printf("setpoint: %.2f, duty: %d\n", target_speed, duty);
-    motor_set_duty(duty);
+    duty = duty < -MOTOR_MAX_DUTY ? -MOTOR_MAX_DUTY : duty;
+    // duty = duty < 0 ? 0 : duty;
+    // duty = duty * abs(target_speed) / target_speed;
+    if (target_speed > 0 && duty < 0)
+        duty = 0;
+    if (target_speed < 0 && duty > 0)
+        duty = 0;
+    // printf("setpoint: %.2f, duty: %d\n", target_speed, duty);
+    motor_set_duty(target_speed == 0 ? 0 : duty);
 }
 
 // int16_t Controller_AutoTune(int tune_pwm, float dt)
@@ -207,7 +212,6 @@ void Controller_Update(float target_speed, float dt)
 //     }
 //     return -1;
 // }
-
 int16_t Controller_AutoTune(int tune_pwm, float dt)
 {
     static int tune_state = 0;
@@ -273,8 +277,11 @@ int16_t Controller_AutoTune(int tune_pwm, float dt)
 
         if (K <= 0.01f) // Báo lỗi nếu động cơ không nhúc nhích
         {
-            ESP_LOGE(TAG, "Loi: Motor khong tang toc. K = %.4f", K);
-            tune_state = -1;
+            ESP_LOGE("AUTOTUNE", "Loi: Motor khong tang toc. K = %.4f", K);
+            // RESET TRẠNG THÁI TRƯỚC KHI THOÁT ĐỂ LẦN SAU TUNE LẠI ĐƯỢC
+            tune_state = 0;
+            sample_count = 0;
+            base_speed = 0.0f;
             return -1;
         }
 
@@ -303,8 +310,11 @@ int16_t Controller_AutoTune(int tune_pwm, float dt)
 
         if (index_L == -1 || index_T == -1 || index_T <= index_L)
         {
-            ESP_LOGE(TAG, "Loi: Tuyen tinh kem! Khong tim duoc L hoac T. idx_L:%d, idx_T:%d", index_L, index_T);
-            tune_state = -1;
+            ESP_LOGE("AUTOTUNE", "Loi: Tuyen tinh kem! Khong tim duoc L hoac T. idx_L:%d, idx_T:%d", index_L, index_T);
+            // RESET TRẠNG THÁI TRƯỚC KHI THOÁT ĐỂ LẦN SAU TUNE LẠI ĐƯỢC
+            tune_state = 0;
+            sample_count = 0;
+            base_speed = 0.0f;
             return -1;
         }
 
@@ -327,10 +337,15 @@ int16_t Controller_AutoTune(int tune_pwm, float dt)
     // TRẠNG THÁI 3: Hoàn thành
     if (tune_state == 3)
     {
-        ESP_LOGI(TAG, "Auto-tune Done! Kp: %.4f, Ki: %.4f, Kd: %.4f", pid.Kp, pid.Ki, pid.Kd);
+        ESP_LOGI("AUTOTUNE", "Auto-tune Done! Kp: %.4f, Ki: %.4f, Kd: %.4f", pid.Kp, pid.Ki, pid.Kd);
+
+        tune_state = 0;
+        sample_count = 0;
+        base_speed = 0.0f;
+        max_speed = 0.0f;
+
         return 1;
     }
-
     return -1;
 }
 

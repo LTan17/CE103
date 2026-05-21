@@ -29,9 +29,9 @@ SemaphoreHandle_t param_mutex;
 char rx_buf[UART_BUF_SIZE];
 int idx = 0;
 
-float temp_speed = 50.0f;
+float temp_speed = 0.0f;
 pid_t temp_pid = {.Kp = 0.0f, .Ki = 0.0f, .Kd = 0.0f, .prev_error = 0, .I = 0, .I_output_limit = 0.0f};
-float setpoint = 100.0f;
+float setpoint = 0.0f;
 
 bool btn1_trigger = false;
 bool btn2_trigger = false;
@@ -65,7 +65,7 @@ static void uart_init(void)
         .stop_bits = UART_STOP_BITS_1,
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
     };
-    uart_driver_install(UART_PORT, 256, 0, 0, NULL, 0);
+    uart_driver_install(UART_PORT, 1024, 1024, 0, NULL, 0);
     uart_param_config(UART_PORT, &uart_config);
     uart_set_pin(UART_PORT, UART_TX_PIN, UART_RX_PIN,
                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
@@ -77,15 +77,24 @@ static void uart_process_command(const char *cmd)
 
     if (strncmp(cmd, "GET", 3) == 0)
     {
-        float cs;
+        float cs, kp, ki, kd;
         Controller_GetSpeed(&cs);
+        kp = temp_pid.Kp;
+        ki = temp_pid.Ki;
+        kd = temp_pid.Kd;
         snprintf(response, sizeof(response),
                  "SPD:%.1f|KP:%.3f|KI:%.3f|KD:%.3f\n",
                  cs, kp, ki, kd);
         uart_write_bytes(UART_PORT, response, strlen(response));
         return;
     }
-
+    if (strncmp(cmd, "AT", 2) == 0)
+    {
+        autotune_mode = true;
+        snprintf(response, sizeof(response), "OK:AUTOTUNE_START\n");
+        uart_write_bytes(UART_PORT, response, strlen(response));
+        return; // Thoát hàm luôn, không chạy xuống đoạn check dấu ':' phía dưới
+    }
     if (strlen(cmd) < 3 || cmd[1] != ':')
     {
         uart_write_bytes(UART_PORT, "ERR:FORMAT\n", 11);
@@ -161,9 +170,9 @@ void uart_task(void *pvParameters)
         int len = uart_read_bytes(UART_PORT, &byte, 1, pdMS_TO_TICKS(20));
         if (len <= 0)
             continue;
-
         if (byte == '\n' || byte == '\r')
         {
+            printf("Received command: %s\n", rx_buf);
             if (idx > 0)
             {
                 rx_buf[idx] = '\0';
@@ -251,8 +260,8 @@ void limit_temp_values(void)
     xSemaphoreTake(param_mutex, portMAX_DELAY);
     if (temp_speed > 200.0f)
         temp_speed = 200.0f;
-    if (temp_speed < 50.0f)
-        temp_speed = 50.0f;
+    if (temp_speed < -200.0f)
+        temp_speed = -200.0f;
     if (temp_pid.Kp < 0.0f)
         temp_pid.Kp = 0.0f;
     if (temp_pid.Ki < 0.0f)
@@ -283,14 +292,11 @@ void button_task(void *arg)
         BtnEvent e2 = process_button(&btn2, gpio_get_level(BTN2), now);
         BtnEvent e3 = process_button(&btn3, gpio_get_level(BTN3), now);
 
-        // Đọc mức vật lý của nút để check tổ hợp
         bool is_btn1_pressed = (gpio_get_level(BTN1) == 0);
         bool is_btn2_pressed = (gpio_get_level(BTN2) == 0);
 
-        // XỬ LÝ NHẤN GIỮ COMBO (BTN1 + BTN2)
         if (is_btn1_pressed && is_btn2_pressed)
         {
-            // Nếu cả 2 đều đã đến trạng thái HOLD
             if (btn1.state == HOLD && btn2.state == HOLD)
             {
                 if (!combo_trigger)
@@ -299,7 +305,6 @@ void button_task(void *arg)
                     combo_trigger = true;
                     ui_mode = (ui_mode == 0) ? 1 : 0; // Đổi giao diện
 
-                    // Khóa không cho các chức năng HOLD lẻ kích hoạt
                     btn1_trigger = true;
                     btn2_trigger = true;
                 }
@@ -310,99 +315,99 @@ void button_task(void *arg)
             combo_trigger = false;
         }
 
-        // XỬ LÝ NHẤN NHẢ (SINGLE CLICK)
-        if (e1 == BTN_SINGLE)
-        {
-            if (mode == SPEED)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_speed += STEP_SPEED;
-                xSemaphoreGive(param_mutex);
-            }
-            else if (mode == KP)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_pid.Kp += STEP_KP;
-                xSemaphoreGive(param_mutex);
-            }
-            else if (mode == KI)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_pid.Ki += STEP_KI;
-                xSemaphoreGive(param_mutex);
-            }
-            else if (mode == KD)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_pid.Kd += STEP_KD;
-                xSemaphoreGive(param_mutex);
-            }
-            limit_temp_values();
-        }
-
-        if (e2 == BTN_SINGLE)
-        {
-            if (mode == SPEED)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_speed -= STEP_SPEED;
-                xSemaphoreGive(param_mutex);
-            }
-            else if (mode == KP)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_pid.Kp -= STEP_KP;
-                xSemaphoreGive(param_mutex);
-            }
-            else if (mode == KI)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_pid.Ki -= STEP_KI;
-                xSemaphoreGive(param_mutex);
-            }
-            else if (mode == KD)
-            {
-                xSemaphoreTake(param_mutex, portMAX_DELAY);
-                temp_pid.Kd -= STEP_KD;
-                xSemaphoreGive(param_mutex);
-            }
-            limit_temp_values();
-        }
-
-        if (e3 == BTN_SINGLE)
-        {
-            mode = (mode + 1) % MODE_COUNT;
-        }
-
-        // XỬ LÝ NHẤN GIỮ TỪNG NÚT (Nếu KHÔNG giữ combo)
-        // Chỉ kích hoạt UART nếu BTN2 không bị ấn cùng lúc
         if (e1 == BTN_HOLD && !btn1_trigger && !is_btn2_pressed)
         {
             printf("BTN1: HOLD -> UART Mode\n");
             btn1_trigger = true;
             uart_mode = !uart_mode;
         }
-        if (e1 == BTN_NONE)
+        if (e1 == BTN_NONE || gpio_get_level(BTN1) == 1)
             btn1_trigger = false;
-
-        // Chỉ kích hoạt Autotune nếu BTN1 không bị ấn cùng lúc
-        if (e2 == BTN_HOLD && !btn2_trigger && !is_btn1_pressed)
+        if (!uart_mode)
         {
-            printf("BTN2: HOLD -> Autotune Mode\n");
-            btn2_trigger = true;
-            autotune_mode = !autotune_mode;
+            if (e1 == BTN_SINGLE)
+            {
+                if (mode == SPEED)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_speed += STEP_SPEED;
+                    xSemaphoreGive(param_mutex);
+                }
+                else if (mode == KP)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_pid.Kp += STEP_KP;
+                    xSemaphoreGive(param_mutex);
+                }
+                else if (mode == KI)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_pid.Ki += STEP_KI;
+                    xSemaphoreGive(param_mutex);
+                }
+                else if (mode == KD)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_pid.Kd += STEP_KD;
+                    xSemaphoreGive(param_mutex);
+                }
+                limit_temp_values();
+            }
+
+            if (e2 == BTN_SINGLE)
+            {
+                if (mode == SPEED)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_speed -= STEP_SPEED;
+                    xSemaphoreGive(param_mutex);
+                }
+                else if (mode == KP)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_pid.Kp -= STEP_KP;
+                    xSemaphoreGive(param_mutex);
+                }
+                else if (mode == KI)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_pid.Ki -= STEP_KI;
+                    xSemaphoreGive(param_mutex);
+                }
+                else if (mode == KD)
+                {
+                    xSemaphoreTake(param_mutex, portMAX_DELAY);
+                    temp_pid.Kd -= STEP_KD;
+                    xSemaphoreGive(param_mutex);
+                }
+                limit_temp_values();
+            }
+
+            if (e3 == BTN_SINGLE)
+            {
+                mode = (mode + 1) % MODE_COUNT;
+            }
+
+            if (e2 == BTN_HOLD && !btn2_trigger && !is_btn1_pressed)
+            {
+                printf("BTN2: HOLD -> Autotune Mode\n");
+                btn2_trigger = true;
+                autotune_mode = !autotune_mode;
+            }
+
+            if (e3 == BTN_HOLD && !btn3_trigger)
+            {
+                printf("BTN3: HOLD -> Set PID\n");
+                btn3_trigger = true;
+                setpoint = temp_speed;
+                Controller_SetPIDParams(&temp_pid);
+            }
         }
-        if (e2 == BTN_NONE)
+
+        if (e2 == BTN_NONE || gpio_get_level(BTN2) == 1)
             btn2_trigger = false;
 
-        if (e3 == BTN_HOLD && !btn3_trigger)
-        {
-            printf("BTN3: HOLD -> Set PID\n");
-            btn3_trigger = true;
-            setpoint = temp_speed;
-            Controller_SetPIDParams(&temp_pid);
-        }
-        if (e3 == BTN_NONE)
+        if (e3 == BTN_NONE || gpio_get_level(BTN3) == 1)
             btn3_trigger = false;
     }
 }
@@ -454,8 +459,6 @@ void TFT_task(void *pvParameters)
         local_kD = temp_pid.Kd;
         local_setpoint = temp_speed;
         xSemaphoreGive(param_mutex);
-        // printf("Display mode: %d - Speed: %.1f, Setpoint: %.1f, Kp: %.3f, Ki: %.3f, Kd: %.3f\n",
-        //        mode, local_current_speed, local_setpoint, local_kP, local_kI, local_kD);
 
         // Hiển thị đồ họa theo biến UI Mode
         if (current_ui_mode == 0)
@@ -476,8 +479,7 @@ void CreateTasks(void)
     btn_semaphore = xSemaphoreCreateBinary();
     param_mutex = xSemaphoreCreateMutex();
     xTaskCreate(button_task, "button_task", 4096, NULL, 10, NULL);
-
-    vTaskDelay(pdMS_TO_TICKS(2000));
     xTaskCreatePinnedToCore(Controller_Task, "ControllerTask", 4096, NULL, 1, &Controller_TaskHandle, 0);
     xTaskCreatePinnedToCore(TFT_task, "TFTTask", 4096, NULL, 1, &TFT_TaskHandle, 1);
+    xTaskCreate(uart_task, "uart_task", 4096, NULL, 1, NULL);
 }
