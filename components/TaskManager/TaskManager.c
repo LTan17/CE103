@@ -13,6 +13,9 @@
 #include "Button.h"
 #include "driver/uart.h"
 #include "string.h"
+#include "wifi_manager.h"
+#include "dashboard_client.h"
+#include "nvs_flash.h"
 
 #define CONTROL_TIMER_ALARM_VALUE 50000
 #define UART_PORT UART_NUM_0
@@ -25,6 +28,8 @@ TaskHandle_t TFT_TaskHandle = NULL;
 
 SemaphoreHandle_t btn_semaphore;
 SemaphoreHandle_t param_mutex;
+
+static const char *TAG = "TASK_MANAGER";
 
 char rx_buf[UART_BUF_SIZE];
 int idx = 0;
@@ -474,12 +479,64 @@ void TFT_task(void *pvParameters)
     }
 }
 
+void dashboard_task(void *pvParameters)
+{
+    dashboard_client_init("172.20.10.2", 9999);
+    float current_speed = 0.0f;
+    float kp = 1.250f;
+    float ki = 0.500f;
+    float kd = 0.015f;
+
+    uint32_t loop_counter = 0;
+
+    while (1)
+    {
+        if (wifi_manager_is_connected())
+        {
+            Controller_GetSpeed(&current_speed);
+            xSemaphoreTake(param_mutex, portMAX_DELAY);
+            kp = temp_pid.Kp;
+            ki = temp_pid.Ki;
+            kd = temp_pid.Kd;
+            xSemaphoreGive(param_mutex);
+            bool tx_success = dashboard_client_send_data(current_speed, kp, ki, kd);
+
+            if (tx_success)
+            {
+                // ESP_LOGI(TAG, "[TX OK] Đã gửi -> Speed: %.2f RPM | P: %.3f | I: %.3f | D: %.3f",
+                //          current_speed, kp, ki, kd);
+            }
+            else
+            {
+                ESP_LOGW(TAG, "[TX FAIL] Lỗi kết nối Socket đến server. Sẽ tự động thử lại...");
+            }
+            loop_counter++;
+        }
+        else
+        {
+            ESP_LOGE(TAG, "Mất kết nối WiFi! Tạm dừng gửi dữ liệu...");
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+}
+
 void CreateTasks(void)
 {
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND)
+    {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ret = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(ret);
+    ESP_LOGI(TAG, "Đang khởi tạo kết nối mạng...");
+    wifi_manager_init_sta("iPhone", "123123123");
+
     btn_semaphore = xSemaphoreCreateBinary();
     param_mutex = xSemaphoreCreateMutex();
     xTaskCreate(button_task, "button_task", 4096, NULL, 10, NULL);
+    xTaskCreate(uart_task, "uart_task", 4096, NULL, 1, NULL);
     xTaskCreatePinnedToCore(Controller_Task, "ControllerTask", 4096, NULL, 1, &Controller_TaskHandle, 0);
     xTaskCreatePinnedToCore(TFT_task, "TFTTask", 4096, NULL, 1, &TFT_TaskHandle, 1);
-    xTaskCreate(uart_task, "uart_task", 4096, NULL, 1, NULL);
+    xTaskCreatePinnedToCore(dashboard_task, "dashboard_task", 4096, NULL, 1, NULL, 1);
 }
