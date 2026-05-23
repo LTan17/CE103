@@ -13,8 +13,12 @@ static int sock = -1;
 void dashboard_client_init(const char *server_ip, uint16_t port)
 {
     strncpy(host_ip, server_ip, sizeof(host_ip) - 1);
+    host_ip[sizeof(host_ip) - 1] = '\0';
     host_port = port;
-    sock = -1;
+    if(sock != -1){
+        close(sock);
+        sock = -1;
+    }
     ESP_LOGI(TAG, "Initialized. Target: %s:%d", host_ip, host_port);
 }
 static bool _connect_to_server()
