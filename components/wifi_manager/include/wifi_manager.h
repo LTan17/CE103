@@ -20,8 +20,8 @@ extern "C"
      * @brief Kiểm tra xem ESP32 hiện tại có đang kết nối mạng và có IP hay không
      * * @return true nếu đã có mạng, false nếu bị mất kết nối
      */
+    void wifi_manager_deinit(void);
     bool wifi_manager_is_connected(void);
-
 #ifdef __cplusplus
 }
 #endif

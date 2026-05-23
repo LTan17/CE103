@@ -18,6 +18,10 @@ static EventGroupHandle_t s_wifi_event_group;
 static int s_retry_num = 0;
 #define MAXIMUM_RETRY 5 // Số lần thử kết nối lại tối đa trước khi báo fail
 
+static esp_netif_t *s_sta_netif = NULL;
+static esp_event_handler_instance_t s_instance_any_id  = NULL;
+static esp_event_handler_instance_t s_instance_got_ip  = NULL;
+
 static void event_handler(void *arg, esp_event_base_t event_base,
                           int32_t event_id, void *event_data)
 {
@@ -112,4 +116,38 @@ bool wifi_manager_is_connected(void)
         return false;
     EventBits_t bits = xEventGroupGetBits(s_wifi_event_group);
     return (bits & WIFI_CONNECTED_BIT) && !(bits & WIFI_FAIL_BIT);
+}
+
+void wifi_manager_deinit(void)
+{
+    if (s_instance_any_id)
+    {
+        esp_event_handler_instance_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, s_instance_any_id);
+        s_instance_any_id = NULL;
+    }
+    if (s_instance_got_ip)
+    {
+        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, s_instance_got_ip);
+        s_instance_got_ip = NULL;
+    }
+
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    esp_wifi_deinit();
+    if (s_sta_netif)
+    {
+        esp_netif_destroy_default_wifi(s_sta_netif);
+        s_sta_netif = NULL;
+    }
+
+    esp_event_loop_delete_default();
+    esp_netif_deinit();
+    if (s_wifi_event_group)
+    {
+        vEventGroupDelete(s_wifi_event_group);
+        s_wifi_event_group = NULL;
+    }
+
+    s_retry_num = 0;
+    ESP_LOGI(TAG, "wifi_manager_deinit hoàn tất.");
 }

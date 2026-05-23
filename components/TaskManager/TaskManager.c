@@ -16,6 +16,12 @@
 #include "wifi_manager.h"
 #include "dashboard_client.h"
 #include "nvs_flash.h"
+#include "nvs.h"
+
+#define NVS_NAMESPACE           "wifi_cfg"
+#define NVS_KEY_SSID            "ssid"
+#define NVS_KEY_PASS            "pass"
+#define WIFI_CONFIG_TIMEOUT_MS  20000
 
 #define CONTROL_TIMER_ALARM_VALUE 50000
 #define UART_PORT UART_NUM_0
@@ -50,6 +56,55 @@ bool autotune_mode = false;
 // Biến trạng thái giao diện: 0 = Đồng hồ tốc độ | 1 = Đồ thị
 int ui_mode = 0;
 static bool combo_trigger = false; // Cờ theo dõi việc nhấn giữ 2 nút
+
+char dashboard_ip[32] = "192.168.1.224";
+uint16_t dashboard_port = 9999;
+char wifi_ssid[32] = "";
+char wifi_pass[64] = "";
+static volatile bool wifi_ssid_ready = false;
+static volatile bool wifi_pass_ready = false;
+
+static bool nvs_load_wifi_config(void) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
+        return false;
+
+    size_t ssid_len = sizeof(wifi_ssid);
+    size_t pass_len = sizeof(wifi_pass);
+    bool ok = (nvs_get_str(h, NVS_KEY_SSID, wifi_ssid, &ssid_len) == ESP_OK) &&
+              (nvs_get_str(h, NVS_KEY_PASS, wifi_pass, &pass_len) == ESP_OK) &&
+              (strlen(wifi_ssid) > 0);
+    nvs_close(h);
+    return ok;
+}
+
+static void nvs_save_wifi_config(void) {
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK)
+    {
+        ESP_LOGE(TAG, "NVS: Không mở được namespace để ghi");
+        return;
+    }
+    nvs_set_str(h, NVS_KEY_SSID, wifi_ssid);
+    nvs_set_str(h, NVS_KEY_PASS, wifi_pass);
+    nvs_commit(h);
+    nvs_close(h);
+    ESP_LOGI(TAG, "NVS: Đã lưu SSID='%s'", wifi_ssid);
+}
+
+static bool wifi_initialized = false;
+
+static void wifi_connect(const char *ssid, const char *pass) {
+    if (wifi_initialized)
+    {
+        ESP_LOGI(TAG, "WiFi: deinit trước khi kết nối lại...");
+        wifi_manager_deinit();
+        wifi_initialized = false;
+    }
+    ESP_LOGI(TAG, "WiFi: kết nối tới SSID='%s'", ssid);
+    wifi_manager_init_sta(ssid, pass);
+    wifi_initialized = true;
+}
 
 void IRAM_ATTR isr_handler(void *arg)
 {
@@ -100,6 +155,53 @@ static void uart_process_command(const char *cmd)
         uart_write_bytes(UART_PORT, response, strlen(response));
         return; // Thoát hàm luôn, không chạy xuống đoạn check dấu ':' phía dưới
     }
+
+    if (strncmp(cmd, "SSID:", 5) == 0)
+    {
+        strncpy(wifi_ssid, &cmd[5], sizeof(wifi_ssid) - 1);
+        wifi_ssid[sizeof(wifi_ssid) - 1] = '\0';
+        wifi_ssid_ready = true;
+
+        snprintf(response, sizeof(response), "OK:SSID=%s\n", wifi_ssid);
+        uart_write_bytes(UART_PORT, response, strlen(response));
+        return;
+    }
+
+    if (strncmp(cmd, "PASS:", 5) == 0)
+    {
+        strncpy(wifi_pass, &cmd[5], sizeof(wifi_pass) - 1);
+        wifi_pass[sizeof(wifi_pass) - 1] = '\0';
+        wifi_pass_ready = true;
+
+        uart_write_bytes(UART_PORT, "OK:PASS\n", 8);
+        return;
+    }
+
+    if (strncmp(cmd, "WIFI", 4) == 0)
+    {
+        if (strlen(wifi_ssid) == 0)
+        {
+            uart_write_bytes(UART_PORT, "ERR:NO_SSID\n", 12);
+            return;
+        }
+        nvs_save_wifi_config();
+        uart_write_bytes(UART_PORT, "OK:WIFI_CONNECT\n", 16);
+        wifi_connect(wifi_ssid, wifi_pass);
+        return;
+    }
+
+
+    if(strncmp(cmd, "IP:", 3) == 0){
+        strncpy(dashboard_ip, &cmd[3], sizeof(dashboard_ip) -1);
+        dashboard_ip[sizeof(dashboard_ip) - 1] = '\0';
+        dashboard_client_init(dashboard_ip, dashboard_port);
+        snprintf(response, sizeof(response),
+             "OK:IP=%s\n", dashboard_ip);
+        uart_write_bytes(UART_PORT, response, strlen(response));
+        return;
+    }
+
+
     if (strlen(cmd) < 3 || cmd[1] != ':')
     {
         uart_write_bytes(UART_PORT, "ERR:FORMAT\n", 11);
@@ -322,10 +424,14 @@ void button_task(void *arg)
 
         if (e1 == BTN_HOLD && !btn1_trigger && !is_btn2_pressed)
         {
-            printf("BTN1: HOLD -> UART Mode\n");
             btn1_trigger = true;
             uart_mode = !uart_mode;
+            if (uart_mode) {
+                printf("BTN1: HOLD -> UART ON\n");}
+            else {
+                printf("BTN1: HOLD -> UART OFF\n");}
         }
+
         if (e1 == BTN_NONE || gpio_get_level(BTN1) == 1)
             btn1_trigger = false;
         if (!uart_mode)
@@ -481,7 +587,7 @@ void TFT_task(void *pvParameters)
 
 void dashboard_task(void *pvParameters)
 {
-    dashboard_client_init("172.20.10.2", 9999);
+    dashboard_client_init(dashboard_ip, dashboard_port);
     float current_speed = 0.0f;
     float kp = 1.250f;
     float ki = 0.500f;
@@ -528,9 +634,90 @@ void CreateTasks(void)
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
     }
+    uart_init();
+    uart_mode = true; // Bật uart_mode tạm để nhận SSID/PASS
+
+    if (nvs_load_wifi_config())
+    {
+        // Có config cũ → báo và hỏi có muốn đổi không
+        char msg[80];
+        snprintf(msg, sizeof(msg), "NVS: Found SSID=%s\n", wifi_ssid);
+        uart_write_bytes(UART_PORT, msg, strlen(msg));
+        wifi_ssid_ready = true;
+        wifi_pass_ready = true;
+    }
+    else
+    {
+        uart_write_bytes(UART_PORT, "NVS: No config found. Please enter SSID and PASS.\n", 50);
+    }
+
+    uint32_t start_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    bool wifi_triggered = false;
+
+    while (!wifi_triggered)
+    {
+        uint8_t byte;
+        int len = uart_read_bytes(UART_PORT, &byte, 1, pdMS_TO_TICKS(20));
+        if (len > 0)
+        {
+            if (byte == '\n' || byte == '\r')
+            {
+                if (idx > 0)
+                {
+                    rx_buf[idx] = '\0';
+                    if (strncmp(rx_buf, "SSID:", 5) == 0)
+                    {
+                        strncpy(wifi_ssid, &rx_buf[5], sizeof(wifi_ssid) - 1);
+                        wifi_ssid[sizeof(wifi_ssid) - 1] = '\0';
+                        wifi_ssid_ready = true;
+                        char resp[48];
+                        snprintf(resp, sizeof(resp), "OK:SSID=%s\n", wifi_ssid);
+                        uart_write_bytes(UART_PORT, resp, strlen(resp));
+                    }
+                    else if (strncmp(rx_buf, "PASS:", 5) == 0)
+                    {
+                        strncpy(wifi_pass, &rx_buf[5], sizeof(wifi_pass) - 1);
+                        wifi_pass[sizeof(wifi_pass) - 1] = '\0';
+                        wifi_pass_ready = true;
+                        uart_write_bytes(UART_PORT, "OK:PASS\n", 8);
+                    }
+                    else if (strncmp(rx_buf, "WIFI", 4) == 0)
+                    {
+                        if (!wifi_ssid_ready)
+                            uart_write_bytes(UART_PORT, "ERR:NO_SSID\n", 12);
+                        else
+                        {
+                            nvs_save_wifi_config();
+                            uart_write_bytes(UART_PORT, "OK:WIFI_CONNECT\n", 16);
+                            wifi_triggered = true;
+                        }
+                    }
+                    idx = 0;
+                    memset(rx_buf, 0, UART_BUF_SIZE);
+                }
+            }
+            else if (idx < UART_BUF_SIZE - 1)
+            {
+                rx_buf[idx++] = (char)byte;
+            }
+        }
+        if (wifi_ssid_ready && wifi_pass_ready)
+        {
+            uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+            if ((now_ms - start_ms) >= WIFI_CONFIG_TIMEOUT_MS)
+            {
+                uart_write_bytes(UART_PORT, "Timeout: connecting with saved config...\n", 41);
+                wifi_triggered = true;
+            }
+        }
+    }
+
+    // 5. Kết nối WiFi với config đã xác nhận
+    uart_mode = false; // Tắt uart_mode setup, task uart sẽ quản lý lại
     ESP_ERROR_CHECK(ret);
+
     ESP_LOGI(TAG, "Đang khởi tạo kết nối mạng...");
-    wifi_manager_init_sta("iPhone", "123123123");
+    wifi_connect(wifi_ssid, wifi_pass);
 
     btn_semaphore = xSemaphoreCreateBinary();
     param_mutex = xSemaphoreCreateMutex();
