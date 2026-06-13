@@ -2,25 +2,75 @@
 #include "esp_log.h"
 #include "lwip/err.h"
 #include "lwip/sockets.h"
+#include "nvs_flash.h"
+#include "nvs.h"
 #include <string.h>
+#include <fcntl.h>
 
 static const char *TAG = "DASHBOARD_CLIENT";
 
-static char host_ip[32];
+#define DASHBOARD_NVS_NAMESPACE "dash_cfg"
+#define DASHBOARD_NVS_KEY_IP "srv_ip"
+
+static char host_ip[32] = "0.0.0.0";
 static uint16_t host_port;
 static int sock = -1;
 
+static void _nvs_save_server_ip(const char *ip)
+{
+    nvs_handle_t h;
+    if (nvs_open(DASHBOARD_NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK)
+    {
+        ESP_LOGE(TAG, "NVS: Failed to open namespace for writing server IP");
+        return;
+    }
+    nvs_set_str(h, DASHBOARD_NVS_KEY_IP, ip);
+    nvs_commit(h);
+    nvs_close(h);
+    ESP_LOGI(TAG, "NVS: Saved new server IP: %s", ip);
+}
+
+static void _nvs_load_server_ip(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(DASHBOARD_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
+    {
+        ESP_LOGW(TAG, "NVS: No existing server IP configuration found, using default IP");
+        return;
+    }
+
+    size_t ip_len = sizeof(host_ip);
+    if (nvs_get_str(h, DASHBOARD_NVS_KEY_IP, host_ip, &ip_len) == ESP_OK)
+    {
+        ESP_LOGI(TAG, "NVS: Found server IP: %s", host_ip);
+    }
+    nvs_close(h);
+}
+
+// =========================================================================
+// CÁC PUBLIC API ĐƯỢC GỌI TỪ BÊN NGOÀI
+// =========================================================================
+
 void dashboard_client_init(const char *server_ip, uint16_t port)
 {
-    strncpy(host_ip, server_ip, sizeof(host_ip) - 1);
-    host_ip[sizeof(host_ip) - 1] = '\0';
     host_port = port;
-    if(sock != -1){
+
+    _nvs_load_server_ip();
+
+    if (server_ip != NULL && strlen(server_ip) > 0 && strcmp(host_ip, server_ip) != 0)
+    {
+        strncpy(host_ip, server_ip, sizeof(host_ip) - 1);
+        host_ip[sizeof(host_ip) - 1] = '\0';
+    }
+
+    if (sock != -1)
+    {
         close(sock);
         sock = -1;
     }
-    ESP_LOGI(TAG, "Initialized. Target: %s:%d", host_ip, host_port);
+    ESP_LOGI(TAG, "Successfully initialized. Target server: %s:%d", host_ip, host_port);
 }
+
 static bool _connect_to_server()
 {
     if (sock != -1)
@@ -48,42 +98,45 @@ static bool _connect_to_server()
         return false;
     }
 
-    // ==========================================================
-    // KHÓA CHỐNG LAG: Ép bên gộp gói đẩy data đi ngay lập tức khi gọi send
-    // ==========================================================
     int flag = 1;
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (char *)&flag, sizeof(int));
 
-    // Thiết lập timeout cho hàm send (Tránh treo luồng nếu mạng đứt ngầm)
-    struct timeval timeout;
-    timeout.tv_sec = 0;
-    timeout.tv_usec = 50 * 1000; // 50ms timeout
-    setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    int flags = fcntl(sock, F_GETFL, 0);
+    if (flags != -1)
+    {
+        fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    }
 
     ESP_LOGI(TAG, "Successfully connected");
     return true;
 }
-
 static bool _send_payload(const char *payload)
 {
     if (!_connect_to_server())
         return false;
 
-    int err = send(sock, payload, strlen(payload), 0);
-    if (err < 0)
+    int len = strlen(payload);
+
+    int written = send(sock, payload, len, 0);
+
+    if (written < 0)
     {
-        ESP_LOGE(TAG, "Error occurred during sending: errno %d", errno);
-        close(sock); // Đóng socket để lần sau gọi sẽ connect lại
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+        {
+            return false;
+        }
+
+        ESP_LOGE(TAG, "Error occurred while sending data: errno %d", errno);
+        close(sock);
         sock = -1;
         return false;
     }
+
     return true;
 }
-
 bool dashboard_client_send_data(float speed, float p, float i, float d)
 {
     char payload[64];
-    // Format bắt buộc phải khớp với Regex của Python: S[speed]P[p]I[i]D[d] + '\n'
     snprintf(payload, sizeof(payload), "S%.2fP%.3fI%.3fD%.3f\n", speed, p, i, d);
     return _send_payload(payload);
 }
@@ -102,18 +155,31 @@ bool dashboard_client_send_error(bool is_overflow)
 
 void dashboard_client_set_server(const char *server_ip, uint16_t port)
 {
-    // 1. Kiểm tra nếu socket hiện tại đang kết nối thì phải đóng lại
     if (sock != -1)
     {
-        ESP_LOGI(TAG, "Đang ngắt kết nối với Server cũ...");
+        ESP_LOGI(TAG, "Disconnecting from old server");
         close(sock);
-        sock = -1; // Reset về -1 để hàm gửi kích hoạt kết nối lại
+        sock = -1;
     }
 
-    // 2. Cập nhật thông tin IP và Port mới
     strncpy(host_ip, server_ip, sizeof(host_ip) - 1);
-    host_ip[sizeof(host_ip) - 1] = '\0'; // Đảm bảo chuỗi luôn có ký tự kết thúc
+    host_ip[sizeof(host_ip) - 1] = '\0';
     host_port = port;
 
-    ESP_LOGI(TAG, "Đã đổi cấu hình mục tiêu sang Server IP: %s, Port: %d", host_ip, host_port);
+    _nvs_save_server_ip(host_ip);
+
+    ESP_LOGI(TAG, "New IP: %s, Port: %d", host_ip, host_port);
+}
+
+bool dashboard_client_load_saved_ip(char *out_ip, size_t max_len)
+{
+    nvs_handle_t h;
+    if (nvs_open(DASHBOARD_NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
+    {
+        return false; // Chưa có cấu hình lưu trong NVS
+    }
+
+    bool success = (nvs_get_str(h, DASHBOARD_NVS_KEY_IP, out_ip, &max_len) == ESP_OK);
+    nvs_close(h);
+    return success;
 }

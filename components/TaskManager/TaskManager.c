@@ -18,10 +18,10 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 
-#define NVS_NAMESPACE           "wifi_cfg"
-#define NVS_KEY_SSID            "ssid"
-#define NVS_KEY_PASS            "pass"
-#define WIFI_CONFIG_TIMEOUT_MS  20000
+#define NVS_NAMESPACE "wifi_cfg"
+#define NVS_KEY_SSID "ssid"
+#define NVS_KEY_PASS "pass"
+#define WIFI_CONFIG_TIMEOUT_MS 20000
 
 #define CONTROL_TIMER_ALARM_VALUE 50000
 #define UART_PORT UART_NUM_0
@@ -57,54 +57,17 @@ bool autotune_mode = false;
 int ui_mode = 0;
 static bool combo_trigger = false; // Cờ theo dõi việc nhấn giữ 2 nút
 
-char dashboard_ip[32] = "192.168.1.224";
+char dashboard_ip[32] = "0.0.0.0";
 uint16_t dashboard_port = 9999;
 char wifi_ssid[32] = "";
 char wifi_pass[64] = "";
 static volatile bool wifi_ssid_ready = false;
 static volatile bool wifi_pass_ready = false;
+static volatile bool dashboard_ip_ready = false;
 
-static bool nvs_load_wifi_config(void) {
-    nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK)
-        return false;
-
-    size_t ssid_len = sizeof(wifi_ssid);
-    size_t pass_len = sizeof(wifi_pass);
-    bool ok = (nvs_get_str(h, NVS_KEY_SSID, wifi_ssid, &ssid_len) == ESP_OK) &&
-              (nvs_get_str(h, NVS_KEY_PASS, wifi_pass, &pass_len) == ESP_OK) &&
-              (strlen(wifi_ssid) > 0);
-    nvs_close(h);
-    return ok;
-}
-
-static void nvs_save_wifi_config(void) {
-    nvs_handle_t h;
-    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) != ESP_OK)
-    {
-        ESP_LOGE(TAG, "NVS: Không mở được namespace để ghi");
-        return;
-    }
-    nvs_set_str(h, NVS_KEY_SSID, wifi_ssid);
-    nvs_set_str(h, NVS_KEY_PASS, wifi_pass);
-    nvs_commit(h);
-    nvs_close(h);
-    ESP_LOGI(TAG, "NVS: Đã lưu SSID='%s'", wifi_ssid);
-}
+static volatile bool wifi_switching = false;
 
 static bool wifi_initialized = false;
-
-static void wifi_connect(const char *ssid, const char *pass) {
-    if (wifi_initialized)
-    {
-        ESP_LOGI(TAG, "WiFi: deinit trước khi kết nối lại...");
-        wifi_manager_deinit();
-        wifi_initialized = false;
-    }
-    ESP_LOGI(TAG, "WiFi: kết nối tới SSID='%s'", ssid);
-    wifi_manager_init_sta(ssid, pass);
-    wifi_initialized = true;
-}
 
 void IRAM_ATTR isr_handler(void *arg)
 {
@@ -153,7 +116,7 @@ static void uart_process_command(const char *cmd)
         autotune_mode = true;
         snprintf(response, sizeof(response), "OK:AUTOTUNE_START\n");
         uart_write_bytes(UART_PORT, response, strlen(response));
-        return; // Thoát hàm luôn, không chạy xuống đoạn check dấu ':' phía dưới
+        return;
     }
 
     if (strncmp(cmd, "SSID:", 5) == 0)
@@ -184,23 +147,37 @@ static void uart_process_command(const char *cmd)
             uart_write_bytes(UART_PORT, "ERR:NO_SSID\n", 12);
             return;
         }
-        nvs_save_wifi_config();
-        uart_write_bytes(UART_PORT, "OK:WIFI_CONNECT\n", 16);
-        wifi_connect(wifi_ssid, wifi_pass);
+
+        wifi_switching = true;
+        vTaskDelay(pdMS_TO_TICKS(50));
+
+        wifi_manager_save_credentials(wifi_ssid, wifi_pass);
+
+        if (!wifi_ssid_ready || !wifi_pass_ready || !dashboard_ip_ready)
+        {
+            uart_write_bytes(UART_PORT, "ERR:NOT CONFIGURED\n", 19);
+            wifi_switching = false;
+            return;
+        }
+
+        uart_write_bytes(UART_PORT, "OK:WIFI_CONNECT_REBOOT\n", 23);
+        vTaskDelay(pdMS_TO_TICKS(100));
+
+        esp_restart();
         return;
     }
 
-
-    if(strncmp(cmd, "IP:", 3) == 0){
-        strncpy(dashboard_ip, &cmd[3], sizeof(dashboard_ip) -1);
+    if (strncmp(cmd, "IP:", 3) == 0)
+    {
+        strncpy(dashboard_ip, &cmd[3], sizeof(dashboard_ip) - 1);
         dashboard_ip[sizeof(dashboard_ip) - 1] = '\0';
-        dashboard_client_init(dashboard_ip, dashboard_port);
+        dashboard_ip_ready = true;
+        dashboard_client_set_server(dashboard_ip, dashboard_port);
         snprintf(response, sizeof(response),
-             "OK:IP=%s\n", dashboard_ip);
+                 "OK:IP=%s\n", dashboard_ip);
         uart_write_bytes(UART_PORT, response, strlen(response));
         return;
     }
-
 
     if (strlen(cmd) < 3 || cmd[1] != ':')
     {
@@ -259,12 +236,27 @@ static void uart_process_command(const char *cmd)
 void uart_task(void *pvParameters)
 {
     uart_init();
-    uart_write_bytes(UART_PORT, "UART_READY\n", 11);
+    uart_write_bytes(UART_PORT, "UART_TASK_STARTED\n", 18);
+
+    if (wifi_manager_load_saved_credentials(wifi_ssid, sizeof(wifi_ssid), wifi_pass, sizeof(wifi_pass)))
+    {
+        char msg[80];
+        snprintf(msg, sizeof(msg), "NVS: Found SSID=%s. Connecting...\n", wifi_ssid);
+        uart_write_bytes(UART_PORT, msg, strlen(msg));
+
+        wifi_ssid_ready = true;
+        wifi_pass_ready = true;
+        wifi_manager_init_sta(wifi_ssid, wifi_pass);
+    }
+    else
+    {
+        uart_write_bytes(UART_PORT, "NVS: No config found. Hold BTN1 to turn UART ON and config.\n", 60);
+    }
+    uart_mode = false;
 
     uint8_t byte;
     while (1)
     {
-        // Khi không ở uart_mode thì vẫn drain buffer để tránh tràn
         if (!uart_mode)
         {
             uart_flush_input(UART_PORT);
@@ -277,12 +269,13 @@ void uart_task(void *pvParameters)
         int len = uart_read_bytes(UART_PORT, &byte, 1, pdMS_TO_TICKS(20));
         if (len <= 0)
             continue;
+
         if (byte == '\n' || byte == '\r')
         {
-            printf("Received command: %s\n", rx_buf);
             if (idx > 0)
             {
                 rx_buf[idx] = '\0';
+                printf("Received command: %s\n", rx_buf);
                 uart_process_command(rx_buf);
                 idx = 0;
                 memset(rx_buf, 0, UART_BUF_SIZE);
@@ -294,7 +287,6 @@ void uart_task(void *pvParameters)
         }
         else
         {
-            // Buffer tràn, reset
             idx = 0;
             memset(rx_buf, 0, UART_BUF_SIZE);
             uart_write_bytes(UART_PORT, "ERR:OVERFLOW\n", 13);
@@ -347,7 +339,7 @@ void Controller_Task(void *pvParameters)
         last_time = current_time;
         if (autotune_mode)
         {
-            if (Controller_AutoTune(700, dt) == 1)
+            if (Controller_AutoTune(650, dt) == 1)
             {
                 autotune_mode = false;
                 xSemaphoreTake(param_mutex, portMAX_DELAY);
@@ -410,7 +402,7 @@ void button_task(void *arg)
                 {
                     printf("COMBO HOLD: Chuyển UI\n");
                     combo_trigger = true;
-                    ui_mode = (ui_mode == 0) ? 1 : 0; // Đổi giao diện
+                    ui_mode = (ui_mode == 0) ? 1 : 0;
 
                     btn1_trigger = true;
                     btn2_trigger = true;
@@ -426,10 +418,14 @@ void button_task(void *arg)
         {
             btn1_trigger = true;
             uart_mode = !uart_mode;
-            if (uart_mode) {
-                printf("BTN1: HOLD -> UART ON\n");}
-            else {
-                printf("BTN1: HOLD -> UART OFF\n");}
+            if (uart_mode)
+            {
+                printf("BTN1: HOLD -> UART ON\n");
+            }
+            else
+            {
+                printf("BTN1: HOLD -> UART OFF\n");
+            }
         }
 
         if (e1 == BTN_NONE || gpio_get_level(BTN1) == 1)
@@ -549,17 +545,16 @@ void TFT_task(void *pvParameters)
 
     while (1)
     {
-        // Khi nhấn giữ Combo để lật giao diện
         if (current_ui_mode != ui_mode)
         {
             current_ui_mode = ui_mode;
             if (current_ui_mode == 1)
             {
-                Graph_Init(); // Làm sạch và vẽ khung Đồ thị
+                Graph_Init();
             }
             else
             {
-                TFT_ResetUI(); // Báo cho hệ thống vẽ lại khung Đồng hồ
+                TFT_ResetUI();
             }
         }
 
@@ -571,7 +566,6 @@ void TFT_task(void *pvParameters)
         local_setpoint = temp_speed;
         xSemaphoreGive(param_mutex);
 
-        // Hiển thị đồ họa theo biến UI Mode
         if (current_ui_mode == 0)
         {
             update_display(local_current_speed, local_setpoint, local_kP, local_kI, local_kD);
@@ -580,24 +574,33 @@ void TFT_task(void *pvParameters)
         else
         {
             Graph_Update(local_current_speed, local_setpoint);
-            vTaskDelay(pdMS_TO_TICKS(50)); // Vẽ đồ thị cần quét nhanh hơn
+            vTaskDelay(pdMS_TO_TICKS(50));
         }
     }
 }
 
 void dashboard_task(void *pvParameters)
 {
+    char saved_ip[32];
+    if (dashboard_client_load_saved_ip(saved_ip, sizeof(saved_ip)))
+    {
+        strncpy(dashboard_ip, saved_ip, sizeof(dashboard_ip) - 1);
+        dashboard_ip[sizeof(dashboard_ip) - 1] = '\0';
+        ESP_LOGI("DASHBOARD_TASK", "Found saved server IP in NVS: %s", dashboard_ip);
+    }
+    else
+    {
+        ESP_LOGW("DASHBOARD_TASK", "No IP found in NVS, using default: %s", dashboard_ip);
+    }
     dashboard_client_init(dashboard_ip, dashboard_port);
     float current_speed = 0.0f;
-    float kp = 1.250f;
-    float ki = 0.500f;
-    float kd = 0.015f;
-
-    uint32_t loop_counter = 0;
+    float kp = 0.0;
+    float ki = 0.0f;
+    float kd = 0.0f;
 
     while (1)
     {
-        if (wifi_manager_is_connected())
+        if (!wifi_switching && wifi_manager_is_connected())
         {
             Controller_GetSpeed(&current_speed);
             xSemaphoreTake(param_mutex, portMAX_DELAY);
@@ -606,21 +609,6 @@ void dashboard_task(void *pvParameters)
             kd = temp_pid.Kd;
             xSemaphoreGive(param_mutex);
             bool tx_success = dashboard_client_send_data(current_speed, kp, ki, kd);
-
-            if (tx_success)
-            {
-                // ESP_LOGI(TAG, "[TX OK] Đã gửi -> Speed: %.2f RPM | P: %.3f | I: %.3f | D: %.3f",
-                //          current_speed, kp, ki, kd);
-            }
-            else
-            {
-                ESP_LOGW(TAG, "[TX FAIL] Lỗi kết nối Socket đến server. Sẽ tự động thử lại...");
-            }
-            loop_counter++;
-        }
-        else
-        {
-            ESP_LOGE(TAG, "Mất kết nối WiFi! Tạm dừng gửi dữ liệu...");
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -634,96 +622,16 @@ void CreateTasks(void)
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
     }
-    uart_init();
-    uart_mode = true; // Bật uart_mode tạm để nhận SSID/PASS
-
-    if (nvs_load_wifi_config())
-    {
-        // Có config cũ → báo và hỏi có muốn đổi không
-        char msg[80];
-        snprintf(msg, sizeof(msg), "NVS: Found SSID=%s\n", wifi_ssid);
-        uart_write_bytes(UART_PORT, msg, strlen(msg));
-        wifi_ssid_ready = true;
-        wifi_pass_ready = true;
-    }
-    else
-    {
-        uart_write_bytes(UART_PORT, "NVS: No config found. Please enter SSID and PASS.\n", 50);
-    }
-
-    uint32_t start_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    bool wifi_triggered = false;
-
-    while (!wifi_triggered)
-    {
-        uint8_t byte;
-        int len = uart_read_bytes(UART_PORT, &byte, 1, pdMS_TO_TICKS(20));
-        if (len > 0)
-        {
-            if (byte == '\n' || byte == '\r')
-            {
-                if (idx > 0)
-                {
-                    rx_buf[idx] = '\0';
-                    if (strncmp(rx_buf, "SSID:", 5) == 0)
-                    {
-                        strncpy(wifi_ssid, &rx_buf[5], sizeof(wifi_ssid) - 1);
-                        wifi_ssid[sizeof(wifi_ssid) - 1] = '\0';
-                        wifi_ssid_ready = true;
-                        char resp[48];
-                        snprintf(resp, sizeof(resp), "OK:SSID=%s\n", wifi_ssid);
-                        uart_write_bytes(UART_PORT, resp, strlen(resp));
-                    }
-                    else if (strncmp(rx_buf, "PASS:", 5) == 0)
-                    {
-                        strncpy(wifi_pass, &rx_buf[5], sizeof(wifi_pass) - 1);
-                        wifi_pass[sizeof(wifi_pass) - 1] = '\0';
-                        wifi_pass_ready = true;
-                        uart_write_bytes(UART_PORT, "OK:PASS\n", 8);
-                    }
-                    else if (strncmp(rx_buf, "WIFI", 4) == 0)
-                    {
-                        if (!wifi_ssid_ready)
-                            uart_write_bytes(UART_PORT, "ERR:NO_SSID\n", 12);
-                        else
-                        {
-                            nvs_save_wifi_config();
-                            uart_write_bytes(UART_PORT, "OK:WIFI_CONNECT\n", 16);
-                            wifi_triggered = true;
-                        }
-                    }
-                    idx = 0;
-                    memset(rx_buf, 0, UART_BUF_SIZE);
-                }
-            }
-            else if (idx < UART_BUF_SIZE - 1)
-            {
-                rx_buf[idx++] = (char)byte;
-            }
-        }
-        if (wifi_ssid_ready && wifi_pass_ready)
-        {
-            uint32_t now_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-            if ((now_ms - start_ms) >= WIFI_CONFIG_TIMEOUT_MS)
-            {
-                uart_write_bytes(UART_PORT, "Timeout: connecting with saved config...\n", 41);
-                wifi_triggered = true;
-            }
-        }
-    }
-
-    // 5. Kết nối WiFi với config đã xác nhận
-    uart_mode = false; // Tắt uart_mode setup, task uart sẽ quản lý lại
     ESP_ERROR_CHECK(ret);
 
-    ESP_LOGI(TAG, "Đang khởi tạo kết nối mạng...");
-    wifi_connect(wifi_ssid, wifi_pass);
+    uart_mode = true;
 
     btn_semaphore = xSemaphoreCreateBinary();
     param_mutex = xSemaphoreCreateMutex();
-    xTaskCreate(button_task, "button_task", 4096, NULL, 10, NULL);
-    xTaskCreate(uart_task, "uart_task", 4096, NULL, 1, NULL);
-    xTaskCreatePinnedToCore(Controller_Task, "ControllerTask", 4096, NULL, 1, &Controller_TaskHandle, 0);
-    xTaskCreatePinnedToCore(TFT_task, "TFTTask", 4096, NULL, 1, &TFT_TaskHandle, 1);
-    xTaskCreatePinnedToCore(dashboard_task, "dashboard_task", 4096, NULL, 1, NULL, 1);
+
+    xTaskCreatePinnedToCore(Controller_Task, "ControllerTask", 4096, NULL, 15, &Controller_TaskHandle, 0);
+    xTaskCreatePinnedToCore(button_task, "button_task", 4096, NULL, 12, NULL, 1);
+    xTaskCreatePinnedToCore(uart_task, "uart_task", 4096, NULL, 11, NULL, 1);
+    xTaskCreatePinnedToCore(TFT_task, "TFTTask", 4096, NULL, 15, &TFT_TaskHandle, 1);
+    xTaskCreatePinnedToCore(dashboard_task, "dashboard_task", 4096, NULL, 11, NULL, 1);
 }
