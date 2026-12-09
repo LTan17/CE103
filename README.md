@@ -56,12 +56,6 @@ UART is used to send commands to the ESP32; the dashboard receives measurement d
   <br/><em>Speedometer view: current RPM, target RPM, and PID gains</em>
 </p>
 
-### Observed behavior
-
-The images show the onboard speedometer, automatic gain calculation, and communication between the embedded system and desktop software. The captured auto-tuning run reports approximately `Kp = 1.4857`, `Ki = 7.4271`, and `Kd = 0.0000`. These are values from the demo firmware; the current source implements full three-term IMC-based PID tuning.
-
-The desktop screenshot captures a transient response, not a completed steady-state test. Settling time, overshoot, steady-state error, and disturbance rejection have not been quantified here.
-
 ## System Architecture
 
 ```mermaid
